@@ -1,0 +1,12 @@
+[Unit]
+Description=Tailscale GUI and System Tray
+After=graphical-session.target tailscaled.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/tailscale-gui --minimized
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

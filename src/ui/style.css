@@ -1,0 +1,77 @@
+.status-pill {
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.status-connected {
+    background-color: alpha(@success_color, 0.18);
+    color: @success_color;
+}
+
+.status-exit-node {
+    background-color: alpha(@accent_color, 0.22);
+    color: @accent_color;
+}
+
+.status-disconnected {
+    background-color: alpha(@window_fg_color, 0.10);
+    color: alpha(@window_fg_color, 0.65);
+}
+
+.status-warning {
+    background-color: alpha(@warning_color, 0.20);
+    color: @warning_color;
+}
+
+.dot-online {
+    color: @success_color;
+    font-size: 11px;
+}
+
+.dot-offline {
+    color: alpha(@window_fg_color, 0.32);
+    font-size: 11px;
+}
+
+.mono {
+    font-family: monospace;
+    font-size: 12px;
+}
+
+.drop-zone {
+    border: 2px dashed alpha(@accent_color, 0.45);
+    border-radius: 12px;
+    background-color: alpha(@accent_color, 0.06);
+    padding: 24px 18px;
+    transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.drop-zone-hover {
+    border-color: @accent_color;
+    background-color: alpha(@accent_color, 0.14);
+}
+
+.badge-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background-color: alpha(@accent_color, 0.16);
+    color: @accent_color;
+}
+
+.badge-mullvad {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background-color: alpha(@success_color, 0.18);
+    color: @success_color;
+}
+
+.dim-caption {
+    font-size: 12px;
+    opacity: 0.7;
+}

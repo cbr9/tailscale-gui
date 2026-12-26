@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Tailscale
+GenericName=VPN Client
+Comment=Manage Tailscale VPN, Mullvad exit nodes, and Taildrop file transfers
+Exec=tailscale-gui
+Icon=io.github.cbr9.TailscaleGui
+Terminal=false
+Categories=Network;VPN;GTK;
+Keywords=tailscale;vpn;wireguard;mullvad;taildrop;
+StartupWMClass=io.github.cbr9.TailscaleGui
+Actions=Minimized;
+
+[Desktop Action Minimized]
+Name=Start Minimized to Tray
+Exec=tailscale-gui --minimized

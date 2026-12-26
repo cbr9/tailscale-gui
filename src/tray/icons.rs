@@ -26,38 +26,38 @@ pub fn render_tray_icon(state: TrayIconState) -> Vec<Icon> {
     for (row, &cy) in coords.iter().enumerate() {
         for (col, &cx) in coords.iter().enumerate() {
             let primary = is_primary_dot(row, col);
-            let (a, r, g, b) = match state {
+            let argb = match state {
                 TrayIconState::Connected => {
                     if primary {
-                        (255, 245, 248, 255)
+                        [255, 245, 248, 255]
                     } else {
-                        (105, 195, 205, 220)
+                        [105, 195, 205, 220]
                     }
                 }
                 TrayIconState::ExitNode => {
                     if primary {
-                        (255, 74, 222, 128) // Vivid green for active exit node / Mullvad
+                        [255, 74, 222, 128] // Vivid green for active exit node / Mullvad
                     } else {
-                        (120, 148, 230, 180)
+                        [120, 148, 230, 180]
                     }
                 }
                 TrayIconState::Disconnected => {
                     if primary {
-                        (120, 155, 165, 180)
+                        [120, 155, 165, 180]
                     } else {
-                        (55, 130, 140, 155)
+                        [55, 130, 140, 155]
                     }
                 }
                 TrayIconState::Warning => {
                     if primary {
-                        (255, 251, 191, 36) // Amber warning
+                        [255, 251, 191, 36] // Amber warning
                     } else {
-                        (115, 217, 165, 70)
+                        [115, 217, 165, 70]
                     }
                 }
             };
 
-            draw_aa_circle(&mut data, size, cx, cy, radius, a, r, g, b);
+            draw_aa_circle(&mut data, size, cx, cy, radius, argb);
         }
     }
 
@@ -68,17 +68,8 @@ pub fn render_tray_icon(state: TrayIconState) -> Vec<Icon> {
     }]
 }
 
-fn draw_aa_circle(
-    buf: &mut [u8],
-    size: i32,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    alpha: u8,
-    r: u8,
-    g: u8,
-    b: u8,
-) {
+fn draw_aa_circle(buf: &mut [u8], size: i32, cx: f32, cy: f32, radius: f32, argb: [u8; 4]) {
+    let [alpha, r, g, b] = argb;
     for y in 0..size {
         for x in 0..size {
             let dx = (x as f32 + 0.5) - cx;

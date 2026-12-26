@@ -67,7 +67,7 @@ impl AccountsPage {
         if let Some(ref prof) = state.current_profile {
             let row = adw::ActionRow::builder()
                 .title(&prof.display_name)
-                .subtitle(&format!("{} • {}", prof.login_name, prof.network_domain))
+                .subtitle(format!("{} • {}", prof.login_name, prof.network_domain))
                 .build();
 
             let admin_btn = gtk4::Button::builder()
@@ -102,7 +102,7 @@ impl AccountsPage {
                 } else {
                     "No active account"
                 })
-                .subtitle(&format!("Backend state: {}", state.backend_state))
+                .subtitle(format!("Backend state: {}", state.backend_state))
                 .build();
 
             let login_btn = gtk4::Button::builder()
@@ -134,7 +134,7 @@ impl AccountsPage {
             for prof in &state.profiles {
                 let row = adw::ActionRow::builder()
                     .title(&prof.display_name)
-                    .subtitle(&format!("{} • {}", prof.login_name, prof.network_domain))
+                    .subtitle(format!("{} • {}", prof.login_name, prof.network_domain))
                     .build();
 
                 if prof.active {

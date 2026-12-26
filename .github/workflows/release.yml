@@ -1,0 +1,154 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.nix_system }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nix_system: x86_64-linux
+            runner: ubuntu-24.04
+          - nix_system: aarch64-linux
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Install GTK4 & Libadwaita development libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libgtk-4-dev \
+            libadwaita-1-dev \
+            libdbus-1-dev \
+            pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package release tarball
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          SYS="${{ matrix.nix_system }}"
+          STAGING="dist/tailscale-gui-${TAG}-${SYS}"
+          mkdir -p \
+            "${STAGING}/bin" \
+            "${STAGING}/share/applications" \
+            "${STAGING}/share/icons/hicolor/scalable/apps" \
+            "${STAGING}/lib/systemd/user"
+
+          strip target/release/tailscale-gui
+          install -Dm755 target/release/tailscale-gui "${STAGING}/bin/tailscale-gui"
+          install -Dm644 packaging/io.github.cbr9.TailscaleGui.desktop \
+            "${STAGING}/share/applications/io.github.cbr9.TailscaleGui.desktop"
+          install -Dm644 packaging/io.github.cbr9.TailscaleGui.svg \
+            "${STAGING}/share/icons/hicolor/scalable/apps/io.github.cbr9.TailscaleGui.svg"
+          install -Dm644 packaging/tailscale-gui.service \
+            "${STAGING}/lib/systemd/user/tailscale-gui.service"
+
+          TARBALL="tailscale-gui-${TAG}-${SYS}.tar.gz"
+          tar -C "${STAGING}" -czf "dist/${TARBALL}" .
+
+          # Hex SHA256 and Nix SRI hash
+          (cd dist && sha256sum "${TARBALL}" > "${TARBALL}.sha256")
+          SRI="sha256-$(openssl dgst -sha256 -binary "dist/${TARBALL}" | openssl base64 -A)"
+          echo "${SRI}" > "dist/${TARBALL}.sri"
+          echo "SRI for ${SYS}: ${SRI}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.nix_system }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+            dist/*.sri
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Combine checksums and Nix SRI hashes
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${TAG#v}"
+          cat artifacts/*.sha256 > artifacts/SHA256SUMS.txt
+
+          X86_SRI=$(cat "artifacts/tailscale-gui-${TAG}-x86_64-linux.tar.gz.sri")
+          ARM_SRI=$(cat "artifacts/tailscale-gui-${TAG}-aarch64-linux.tar.gz.sri")
+
+          cat > artifacts/nix-sources.json <<EOF
+          {
+            "version": "${VERSION}",
+            "tag": "${TAG}",
+            "x86_64-linux": {
+              "url": "https://github.com/${{ github.repository }}/releases/download/${TAG}/tailscale-gui-${TAG}-x86_64-linux.tar.gz",
+              "hash": "${X86_SRI}"
+            },
+            "aarch64-linux": {
+              "url": "https://github.com/${{ github.repository }}/releases/download/${TAG}/tailscale-gui-${TAG}-aarch64-linux.tar.gz",
+              "hash": "${ARM_SRI}"
+            }
+          }
+          EOF
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Tailscale GUI ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            artifacts/*.tar.gz
+            artifacts/SHA256SUMS.txt
+            artifacts/nix-sources.json

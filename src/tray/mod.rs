@@ -122,12 +122,11 @@ impl Tray for TailscaleTray {
                 StandardItem {
                     label: ip_label,
                     activate: Box::new(move |tray: &mut Self| {
-                        if !ip.is_empty() {
-                            if desktop::copy_to_clipboard(&ip).is_ok() {
+                        if !ip.is_empty()
+                            && desktop::copy_to_clipboard(&ip).is_ok() {
                                 desktop::notify("Copied IP", &ip);
                                 tray.ctrl.toast_info(format!("Copied {ip}"));
                             }
-                        }
                     }),
                     ..Default::default()
                 }

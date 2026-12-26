@@ -369,6 +369,7 @@ impl MockBackend {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mullvad_peer(
     stable_id: &str,
     name: &str,

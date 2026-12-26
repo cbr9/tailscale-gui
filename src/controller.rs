@@ -12,7 +12,7 @@ use tokio::runtime::Handle;
 
 #[derive(Debug, Clone)]
 pub enum UiEvent {
-    StateUpdated(AppState),
+    StateUpdated(Box<AppState>),
     TransferUpdated(TransferProgress),
     Toast { message: String, is_error: bool },
     ShowWindow(Option<String>),
@@ -178,7 +178,10 @@ impl AppController {
             *guard = new_state.clone();
         }
 
-        let _ = self.ui_tx.send(UiEvent::StateUpdated(new_state.clone())).await;
+        let _ = self
+            .ui_tx
+            .send(UiEvent::StateUpdated(Box::new(new_state.clone())))
+            .await;
 
         if let Ok(guard) = self.tray_handle.lock() {
             if let Some(handle) = guard.as_ref() {

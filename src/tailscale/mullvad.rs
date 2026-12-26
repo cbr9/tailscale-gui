@@ -43,9 +43,9 @@ pub fn build_exit_nodes(
     let mut active_exit: Option<ActiveExitNode> = None;
     let mut personal: Vec<ExitNodeInfo> = Vec::new();
 
-    // CountryCode -> (CountryName, CityCode -> (CityName, Vec<ExitNodeInfo>))
-    let mut mullvad_map: BTreeMap<String, (String, BTreeMap<String, (String, Vec<ExitNodeInfo>)>)> =
-        BTreeMap::new();
+    type CityMap = BTreeMap<String, (String, Vec<ExitNodeInfo>)>;
+    type CountryMap = BTreeMap<String, (String, CityMap)>;
+    let mut mullvad_map: CountryMap = BTreeMap::new();
 
     for peer in peers {
         if !peer.exit_node_option && !peer.exit_node {
@@ -172,7 +172,7 @@ pub fn build_exit_nodes(
             });
         }
 
-        cities.sort_by(|a, b| a.city.to_lowercase().cmp(&b.city.to_lowercase()));
+        cities.sort_by_key(|a| a.city.to_lowercase());
         let best_country_node_id = cities
             .iter()
             .flat_map(|c| c.nodes.iter())
@@ -191,7 +191,7 @@ pub fn build_exit_nodes(
         });
     }
 
-    mullvad_groups.sort_by(|a, b| a.country.to_lowercase().cmp(&b.country.to_lowercase()));
+    mullvad_groups.sort_by_key(|a| a.country.to_lowercase());
 
     (active_exit, personal, mullvad_groups)
 }

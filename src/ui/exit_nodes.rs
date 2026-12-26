@@ -237,7 +237,7 @@ impl ExitNodesPage {
         for exit in &state.personal_exits {
             let row = adw::ActionRow::builder()
                 .title(&exit.name)
-                .subtitle(&format!("{} • {}", exit.os, exit.ip))
+                .subtitle(format!("{} • {}", exit.os, exit.ip))
                 .build();
 
             let dot = gtk4::Label::new(Some("●"));
@@ -316,8 +316,8 @@ impl ExitNodesPage {
             shown += 1;
 
             let exp = adw::ExpanderRow::builder()
-                .title(&format!("{}  {}", country.flag, country.country))
-                .subtitle(&format!(
+                .title(format!("{}  {}", country.flag, country.country))
+                .subtitle(format!(
                     "{} cities • {} servers",
                     country.cities.len(),
                     country.server_count
@@ -343,7 +343,7 @@ impl ExitNodesPage {
             for city in filtered_cities {
                 let city_row = adw::ActionRow::builder()
                     .title(&city.city)
-                    .subtitle(&format!(
+                    .subtitle(format!(
                         "{} servers available ({} online)",
                         city.nodes.len(),
                         city.online_count

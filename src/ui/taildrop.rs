@@ -318,7 +318,7 @@ impl TaildropPage {
             for file in &state.waiting_files {
                 let row = adw::ActionRow::builder()
                     .title(&file.name)
-                    .subtitle(&format_bytes(file.size))
+                    .subtitle(format_bytes(file.size))
                     .build();
 
                 let save_btn = gtk4::Button::builder()
@@ -438,7 +438,7 @@ impl TaildropPage {
             };
 
             let row = adw::ActionRow::builder()
-                .title(&format!("{arrow} {}", t.file_name))
+                .title(format!("{arrow} {}", t.file_name))
                 .subtitle(&subtitle)
                 .build();
 

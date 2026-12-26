@@ -60,7 +60,44 @@ sudo pacman -S gtk4 libadwaita pkgconf base-devel
 
 *(Optional for clipboard & notifications: `wl-clipboard` on Wayland or `xclip` on X11, and `libnotify` for `notify-send`.)*
 
-## Building & Running
+## Installing on Nix / NixOS (Pre-Built Binaries)
+
+The flake's default package (`packages.<system>.default` / `tailscale-gui-bin`) fetches the pre-built release binary from GitHub Releases for `x86_64-linux` and `aarch64-linux`, patches ELF paths via `autoPatchelfHook`, and wraps GTK4/Libadwaita runtime paths via `wrapGAppsHook4`.
+
+### Run directly
+```bash
+nix run github:cbr9/tailscale-gui
+# or demo mode:
+nix run github:cbr9/tailscale-gui -- --demo
+```
+
+### Install into your profile
+```bash
+nix profile install github:cbr9/tailscale-gui
+```
+
+### NixOS / Home Manager (`flake.nix`)
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    tailscale-gui.url = "github:cbr9/tailscale-gui";
+  };
+
+  outputs = { nixpkgs, tailscale-gui, ... }: {
+    # Home Manager module (installs package + systemd user tray service):
+    # imports = [ tailscale-gui.homeManagerModules.default ];
+    # services.tailscale-gui.enable = true;
+
+    # Or add directly to environment.systemPackages:
+    # environment.systemPackages = [ tailscale-gui.packages.x86_64-linux.default ];
+  };
+}
+```
+
+*(A from-source package is also available as `github:cbr9/tailscale-gui#tailscale-gui-src`.)*
+
+## Building & Running from Source
 
 ```bash
 # Build and run in release mode
@@ -80,6 +117,11 @@ cargo run -- --demo
 sudo make install
 systemctl --user enable --now tailscale-gui.service
 ```
+
+## CI & Releases
+
+- **CI** (`.github/workflows/ci.yml`): Runs `cargo test`, `cargo clippy`, and `cargo build --release` on every push/PR to `main`.
+- **Releases** (`.github/workflows/release.yml`): Pushing a tag (`v*`) builds stripped release tarballs for `x86_64-linux` and `aarch64-linux`, publishes them to GitHub Releases, and generates `SHA256SUMS.txt` and `nix-sources.json` with Nix SRI hashes.
 
 ## Testing
 

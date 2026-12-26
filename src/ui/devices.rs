@@ -311,7 +311,7 @@ impl DevicesPage {
 
         let row = adw::ActionRow::builder()
             .title(&peer.display_name)
-            .subtitle(&meta.join(" • "))
+            .subtitle(meta.join(" • "))
             .activatable(true)
             .build();
 

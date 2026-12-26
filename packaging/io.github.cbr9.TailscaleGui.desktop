@@ -3,11 +3,12 @@ Type=Application
 Name=Tailscale
 GenericName=VPN Client
 Comment=Manage Tailscale VPN, Mullvad exit nodes, and Taildrop file transfers
-Exec=tailscale-gui
+Exec=tailscale-gui %F
 Icon=io.github.cbr9.TailscaleGui
 Terminal=false
 Categories=Network;VPN;GTK;
 Keywords=tailscale;vpn;wireguard;mullvad;taildrop;
+MimeType=application/octet-stream;
 StartupWMClass=io.github.cbr9.TailscaleGui
 Actions=Minimized;
 

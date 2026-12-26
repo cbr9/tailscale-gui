@@ -14,6 +14,7 @@ use tokio::runtime::Handle;
 pub enum UiEvent {
     StateUpdated(Box<AppState>),
     TransferUpdated(TransferProgress),
+    QueueFilesToSend(Vec<PathBuf>),
     Toast { message: String, is_error: bool },
     ShowWindow(Option<String>),
     Quit,
@@ -83,6 +84,22 @@ impl AppController {
         let _ = self
             .ui_tx
             .try_send(UiEvent::ShowWindow(page.map(|s| s.to_string())));
+    }
+
+    pub fn queue_files_to_send(&self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let _ = self.ui_tx.try_send(UiEvent::QueueFilesToSend(paths));
+        self.show_window(Some("taildrop"));
+    }
+
+    pub fn receive_all_waiting_files(&self) {
+        let state = self.current_state();
+        let dest = PathBuf::from(self.current_config().download_dir);
+        for file in state.waiting_files {
+            self.receive_waiting_file(file.name, dest.clone());
+        }
     }
 
     pub fn quit(&self) {

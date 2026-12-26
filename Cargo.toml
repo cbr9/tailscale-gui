@@ -1,6 +1,6 @@
 [package]
 name = "tailscale-gui"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Native Linux GTK4 + Libadwaita GUI and system tray for Tailscale with macOS/Windows feature parity, Mullvad exit nodes, and Taildrop"
 license = "MIT"

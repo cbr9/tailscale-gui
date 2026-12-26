@@ -251,6 +251,9 @@ pub fn build_main_window(
                     UiEvent::TransferUpdated(progress) => {
                         taildrop_page.update_transfer(progress);
                     }
+                    UiEvent::QueueFilesToSend(paths) => {
+                        taildrop_page.queue_files(paths);
+                    }
                     UiEvent::Toast { message, is_error } => {
                         let toast = adw::Toast::new(&message);
                         toast.set_timeout(if is_error { 5 } else { 3 });

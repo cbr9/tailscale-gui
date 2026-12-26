@@ -394,25 +394,77 @@ impl Tray for TailscaleTray {
 
         items.push(MenuItem::Separator);
 
-        // 5. Taildrop shortcuts
-        let taildrop_label = if self.state.waiting_files.is_empty() {
-            "Send File (Taildrop)…".to_string()
+        // 5. Taildrop shortcuts (with one-click Save / Save All when incoming files are waiting)
+        if self.state.waiting_files.is_empty() {
+            items.push(
+                StandardItem {
+                    label: "Send File (Taildrop)…".to_string(),
+                    activate: Box::new(|tray: &mut Self| {
+                        tray.ctrl.show_window(Some("taildrop"));
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
         } else {
-            format!(
-                "Taildrop ({} incoming)…",
-                self.state.waiting_files.len()
-            )
-        };
-        items.push(
-            StandardItem {
-                label: taildrop_label,
-                activate: Box::new(|tray: &mut Self| {
-                    tray.ctrl.show_window(Some("taildrop"));
-                }),
-                ..Default::default()
+            let mut td_items: Vec<MenuItem<Self>> = Vec::new();
+            td_items.push(
+                StandardItem {
+                    label: format!(
+                        "Save All ({}) to Downloads",
+                        self.state.waiting_files.len()
+                    ),
+                    activate: Box::new(|tray: &mut Self| {
+                        tray.ctrl.receive_all_waiting_files();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+            td_items.push(MenuItem::Separator);
+
+            for file in self.state.waiting_files.iter().take(15) {
+                let fname = file.name.clone();
+                let label = format!(
+                    "Save {} ({})",
+                    file.name,
+                    crate::tailscale::types::format_bytes(file.size)
+                );
+                td_items.push(
+                    StandardItem {
+                        label,
+                        activate: Box::new(move |tray: &mut Self| {
+                            let dest =
+                                std::path::PathBuf::from(tray.ctrl.current_config().download_dir);
+                            tray.ctrl.receive_waiting_file(fname.clone(), dest);
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
             }
-            .into(),
-        );
+
+            td_items.push(MenuItem::Separator);
+            td_items.push(
+                StandardItem {
+                    label: "Send File / Manage Taildrop…".into(),
+                    activate: Box::new(|tray: &mut Self| {
+                        tray.ctrl.show_window(Some("taildrop"));
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+
+            items.push(
+                SubMenu {
+                    label: format!("Taildrop ({} incoming)", self.state.waiting_files.len()),
+                    submenu: td_items,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
 
         // 6. Accounts submenu
         if !self.state.profiles.is_empty() {

@@ -17,6 +17,9 @@ pub struct TaildropPage {
     ctrl: AppController,
     target_combo: adw::ComboRow,
     targets: Rc<RefCell<Vec<FileTarget>>>,
+    queued_group: adw::PreferencesGroup,
+    queued_rows: Rc<RefCell<Vec<gtk4::Widget>>>,
+    queued_files: Rc<RefCell<Vec<PathBuf>>>,
     incoming_group: adw::PreferencesGroup,
     incoming_rows: Rc<RefCell<Vec<gtk4::Widget>>>,
     transfers_group: adw::PreferencesGroup,
@@ -31,6 +34,30 @@ impl TaildropPage {
     pub fn new(ctrl: AppController) -> Self {
         let page = adw::PreferencesPage::new();
         let targets: Rc<RefCell<Vec<FileTarget>>> = Rc::new(RefCell::new(Vec::new()));
+        let queued_files: Rc<RefCell<Vec<PathBuf>>> = Rc::new(RefCell::new(Vec::new()));
+
+        // 0. Queued Files from file manager / CLI --send (hidden when empty)
+        let queued_group = adw::PreferencesGroup::builder()
+            .title("Ready to Send")
+            .description("Select a recipient device below and click Send Now")
+            .visible(false)
+            .build();
+
+        let queued_header_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let clear_queue_btn = gtk4::Button::builder()
+            .label("Clear")
+            .valign(gtk4::Align::Center)
+            .build();
+        clear_queue_btn.add_css_class("flat");
+        let send_queue_btn = gtk4::Button::builder()
+            .label("Send Now")
+            .valign(gtk4::Align::Center)
+            .build();
+        send_queue_btn.add_css_class("suggested-action");
+        queued_header_box.append(&clear_queue_btn);
+        queued_header_box.append(&send_queue_btn);
+        queued_group.set_header_suffix(Some(&queued_header_box));
+        page.add(&queued_group);
 
         // 1. Send Files group
         let send_group = adw::PreferencesGroup::builder()
@@ -136,6 +163,9 @@ impl TaildropPage {
             ctrl: ctrl.clone(),
             target_combo: target_combo.clone(),
             targets: targets.clone(),
+            queued_group,
+            queued_rows: Rc::new(RefCell::new(Vec::new())),
+            queued_files,
             incoming_group,
             incoming_rows: Rc::new(RefCell::new(Vec::new())),
             transfers_group,
@@ -145,6 +175,31 @@ impl TaildropPage {
             auto_accept_row: auto_accept_row.clone(),
             syncing: syncing.clone(),
         };
+
+        // Wire Send Now and Clear buttons for queued CLI/file-manager files
+        {
+            let this_c = this.clone();
+            clear_queue_btn.connect_clicked(move |_| {
+                this_c.queued_files.borrow_mut().clear();
+                this_c.rebuild_queued_files();
+            });
+        }
+        {
+            let this_c = this.clone();
+            send_queue_btn.connect_clicked(move |_| {
+                let Some((peer_id, peer_name)) = this_c.selected_target() else {
+                    this_c
+                        .ctrl
+                        .toast_error("Select a recipient device before sending files");
+                    return;
+                };
+                let paths: Vec<PathBuf> = this_c.queued_files.borrow_mut().drain(..).collect();
+                this_c.rebuild_queued_files();
+                if !paths.is_empty() {
+                    this_c.ctrl.send_files(peer_id, peer_name, paths);
+                }
+            });
+        }
 
         // Wire Choose Files button
         {
@@ -269,6 +324,60 @@ impl TaildropPage {
         let idx = self.target_combo.selected() as usize;
         let targets = self.targets.borrow();
         targets.get(idx).map(|t| (t.id.clone(), t.name.clone()))
+    }
+
+    pub fn queue_files(&self, paths: Vec<PathBuf>) {
+        {
+            let mut q = self.queued_files.borrow_mut();
+            for p in paths {
+                if !q.contains(&p) {
+                    q.push(p);
+                }
+            }
+        }
+        self.rebuild_queued_files();
+    }
+
+    fn rebuild_queued_files(&self) {
+        for w in self.queued_rows.borrow_mut().drain(..) {
+            self.queued_group.remove(&w);
+        }
+
+        let files = self.queued_files.borrow().clone();
+        self.queued_group.set_visible(!files.is_empty());
+
+        for path in files {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file")
+                .to_string();
+            let size_str = std::fs::metadata(&path)
+                .map(|m| format_bytes(m.len()))
+                .unwrap_or_else(|_| "Missing file".to_string());
+            let row = adw::ActionRow::builder()
+                .title(&name)
+                .subtitle(format!("{} • {}", size_str, path.display()))
+                .build();
+
+            let remove_btn = gtk4::Button::builder()
+                .icon_name("list-remove-symbolic")
+                .valign(gtk4::Align::Center)
+                .tooltip_text("Remove from queue")
+                .build();
+            remove_btn.add_css_class("flat");
+            {
+                let this_c = self.clone();
+                let path_c = path.clone();
+                remove_btn.connect_clicked(move |_| {
+                    this_c.queued_files.borrow_mut().retain(|p| *p != path_c);
+                    this_c.rebuild_queued_files();
+                });
+            }
+            row.add_suffix(&remove_btn);
+            self.queued_group.add(&row);
+            self.queued_rows.borrow_mut().push(row.upcast());
+        }
     }
 
     pub fn update(&self, state: &AppState) {

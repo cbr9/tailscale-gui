@@ -17,8 +17,8 @@ Talks directly to `tailscaled`'s LocalAPI over `/run/tailscale/tailscaled.sock` 
   - One-click **Best Available** per country or city, plus Tailscale's **Use Suggested Exit Node** API.
   - Full support for **Allow Local Network Access** and **Run as Exit Node** (`0.0.0.0/0` & `::/0`).
 - **Taildrop (Send & Receive Files)**
-  - Native GTK4 **drag-and-drop** zone and multi-file picker with live transfer progress bars and history.
-  - **Incoming Files** inbox with **Save**, **Save As…**, and **Dismiss** actions.
+  - Native GTK4 **drag-and-drop** zone, multi-file picker, and **CLI / Linux file-manager sharing** (`tailscale-gui --send <files...>` or right-click → *Open With Tailscale*, forwarded automatically to the running tray instance) with live transfer progress bars and history.
+  - **Incoming Files** inbox with **Save**, **Save As…**, and **Dismiss** actions — plus **one-click Save & Save All** directly from the system tray menu.
   - Configurable download folder, desktop notifications, and **Auto-Accept Incoming Files** toggle.
 - **Devices & Diagnostics**
   - "This Device" card with one-click copy for IPv4, IPv6, and MagicDNS FQDN.

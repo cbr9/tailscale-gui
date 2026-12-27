@@ -2,6 +2,7 @@ pub mod accounts;
 pub mod devices;
 pub mod exit_nodes;
 pub mod preferences;
+pub mod serve;
 pub mod taildrop;
 
 use crate::avatar::load_avatar_image;
@@ -12,6 +13,7 @@ use crate::ui::accounts::AccountsPage;
 use crate::ui::devices::DevicesPage;
 use crate::ui::exit_nodes::ExitNodesPage;
 use crate::ui::preferences::{apply_color_scheme, PreferencesPage};
+use crate::ui::serve::ServePage;
 use crate::ui::taildrop::TaildropPage;
 use gtk4::gdk;
 use gtk4::gio;
@@ -60,11 +62,12 @@ pub fn build_main_window(
         });
     }
 
-    // View stack with all 5 feature-parity sections
+    // View stack with all 6 feature-parity sections
     let view_stack = adw::ViewStack::new();
     let devices_page = DevicesPage::new(ctrl.clone());
     let exit_nodes_page = ExitNodesPage::new(ctrl.clone());
     let taildrop_page = TaildropPage::new(ctrl.clone());
+    let serve_page = ServePage::new(ctrl.clone());
     let accounts_page = AccountsPage::new(ctrl.clone());
     let prefs_page = PreferencesPage::new(ctrl.clone());
 
@@ -85,6 +88,12 @@ pub fn build_main_window(
         Some("taildrop"),
         "Taildrop",
         "document-send-symbolic",
+    );
+    let p_serve = view_stack.add_titled_with_icon(
+        &serve_page.root,
+        Some("serve"),
+        "Serve & Funnel",
+        "network-server-symbolic",
     );
     let _p_accts = view_stack.add_titled_with_icon(
         &accounts_page.root,
@@ -257,7 +266,9 @@ pub fn build_main_window(
                 }
                 let _ = desktop::copy_to_clipboard(&cmd);
                 ctrl_c.toast_info(format!("Copied: {cmd}"));
-            } else if state.backend_state == "NeedsLogin" {
+            } else if state.backend_state == "NeedsLogin"
+                || state.self_node.as_ref().is_some_and(|s| s.expired)
+            {
                 ctrl_c.login_interactive();
             } else {
                 ctrl_c.trigger_refresh();
@@ -341,6 +352,7 @@ pub fn build_main_window(
         let banner_c = banner.clone();
         let syncing_c = syncing_connect.clone();
         let p_taildrop_c = p_taildrop.clone();
+        let p_serve_c = p_serve.clone();
 
         glib::spawn_future_local(async move {
             while let Ok(event) = ui_rx.recv().await {
@@ -362,9 +374,11 @@ pub fn build_main_window(
                             &acct_popover_box_c,
                         );
                         p_taildrop_c.set_badge_number(state.waiting_files.len() as u32);
+                        p_serve_c.set_badge_number(state.serve_entries.len() as u32);
                         devices_page.update(&state);
                         exit_nodes_page.update(&state);
                         taildrop_page.update(&state);
+                        serve_page.update(&state);
                         accounts_page.update(&state);
                         prefs_page.update(&state);
                     }
@@ -386,6 +400,9 @@ pub fn build_main_window(
                         if let Some(page_name) = page_opt {
                             view_stack_c.set_visible_child_name(&page_name);
                             split_view_c.set_show_content(true);
+                            if page_name == "exit_nodes" {
+                                exit_nodes_page.focus_search();
+                            }
                         }
                         win_c.present();
                     }
@@ -569,7 +586,8 @@ fn update_header_and_banner(
         status_pill_btn.add_css_class("status-connected");
     }
 
-    // Banner priority: Operator error > Daemon unreachable > NeedsLogin > Health > Demo Mode
+    // Banner priority: Operator error > Daemon unreachable > NeedsLogin/Expired > Health > Demo Mode
+    let key_expired = state.self_node.as_ref().is_some_and(|s| s.expired);
     if let Some(ref op_err) = state.operator_error {
         banner.set_title(op_err);
         banner.set_button_label(Some("Copy Command"));
@@ -581,6 +599,10 @@ fn update_header_and_banner(
     } else if state.backend_state == "NeedsLogin" {
         banner.set_title("This machine needs to be authenticated with Tailscale.");
         banner.set_button_label(Some("Log In"));
+        banner.set_revealed(true);
+    } else if key_expired {
+        banner.set_title("This machine's Tailscale node key has expired.");
+        banner.set_button_label(Some("Reauthenticate"));
         banner.set_revealed(true);
     } else if let Some(first_health) = state.health.first() {
         banner.set_title(first_health);

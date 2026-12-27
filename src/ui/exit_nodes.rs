@@ -148,6 +148,12 @@ impl ExitNodesPage {
         this
     }
 
+    pub fn focus_search(&self) {
+        if self.mullvad_search_group.is_visible() {
+            self.mullvad_search.grab_focus();
+        }
+    }
+
     pub fn update(&self, state: &AppState) {
         *self.last_state.borrow_mut() = state.clone();
 

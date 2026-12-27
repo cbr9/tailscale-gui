@@ -257,6 +257,14 @@ impl LocalApiClient {
                 .collect();
         }
 
+        // Fetch Serve & Funnel config (best-effort)
+        if let Ok(raw_serve) = self
+            .get_json::<RawServeConfig>("/localapi/v0/serve-config")
+            .await
+        {
+            state.serve_entries = parse_serve_config(&raw_serve);
+        }
+
         state
     }
 
@@ -346,6 +354,67 @@ impl LocalApiClient {
             return Err(anyhow!("Interactive login failed ({status}): {msg}"));
         }
         Ok(())
+    }
+
+    /// Log in with an optional custom ControlURL (e.g. Headscale) and/or pre-auth key.
+    pub async fn login_with_options(
+        &self,
+        control_url: Option<&str>,
+        auth_key: Option<&str>,
+    ) -> Result<()> {
+        if let Some(url) = control_url.map(str::trim).filter(|s| !s.is_empty()) {
+            let payload = serde_json::to_vec(&json!({
+                "ControlURLSet": true,
+                "ControlURL": url,
+                "WantRunningSet": true,
+                "WantRunning": true
+            }))?;
+            let (status, bytes) = self
+                .send_request(
+                    Method::PATCH,
+                    "/localapi/v0/prefs",
+                    Some(Bytes::from(payload)),
+                    Some("application/json"),
+                )
+                .await?;
+            if !status.is_success() {
+                let msg = String::from_utf8_lossy(&bytes).trim().to_string();
+                return Err(anyhow!("Failed to set ControlURL ({status}): {msg}"));
+            }
+        }
+
+        if let Some(key) = auth_key.map(str::trim).filter(|s| !s.is_empty()) {
+            let payload = serde_json::to_vec(&json!({
+                "AuthKey": key
+            }))?;
+            let (status, bytes) = self
+                .send_request(
+                    Method::POST,
+                    "/localapi/v0/start",
+                    Some(Bytes::from(payload)),
+                    Some("application/json"),
+                )
+                .await?;
+            if !status.is_success() {
+                let msg = String::from_utf8_lossy(&bytes).trim().to_string();
+                return Err(anyhow!("Auth-key login failed ({status}): {msg}"));
+            }
+            return Ok(());
+        }
+
+        self.login_interactive().await
+    }
+
+    /// Generate a Tailscale bugreport identifier (`POST /localapi/v0/bugreport`).
+    pub async fn bugreport(&self) -> Result<String> {
+        let (status, bytes) = self
+            .send_request(Method::POST, "/localapi/v0/bugreport", None, None)
+            .await?;
+        if !status.is_success() {
+            let msg = String::from_utf8_lossy(&bytes).trim().to_string();
+            return Err(anyhow!("Bugreport failed ({status}): {msg}"));
+        }
+        Ok(String::from_utf8_lossy(&bytes).trim().to_string())
     }
 
     pub async fn logout(&self) -> Result<()> {
@@ -505,11 +574,12 @@ impl LocalApiClient {
         })
     }
 
-    /// Send a file via Taildrop (`PUT /localapi/v0/file-put/{stable_id}/{filename}`).
+    /// Send a file via Taildrop (`PUT /localapi/v0/file-put/{stable_id}/{filename}`) with cancellation.
     pub async fn send_file<F>(
         &self,
         peer_stable_id: &str,
         file_path: &Path,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
         mut on_progress: F,
     ) -> Result<()>
     where
@@ -540,6 +610,9 @@ impl LocalApiClient {
         let mut sent: u64 = 0;
 
         loop {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(anyhow!("Transfer cancelled"));
+            }
             let n = file.read(&mut buf).await?;
             if n == 0 {
                 break;
@@ -566,15 +639,55 @@ impl LocalApiClient {
         Ok(())
     }
 
-    /// Download a waiting Taildrop file to `dest_dir` and delete it from tailscaled's inbox.
-    pub async fn receive_waiting_file(&self, name: &str, dest_dir: &Path) -> Result<PathBuf> {
+    /// Stream a waiting Taildrop file directly to disk in chunks (safe for multi-GB files)
+    /// with live progress and cancellation support.
+    pub async fn receive_waiting_file<F>(
+        &self,
+        name: &str,
+        dest_dir: &Path,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        mut on_progress: F,
+    ) -> Result<PathBuf>
+    where
+        F: FnMut(u64, u64) + Send,
+    {
         let encoded = urlencoding::encode(name);
         let path = format!("/localapi/v0/files/{encoded}");
-        let (status, bytes) = self.send_request(Method::GET, &path, None, None).await?;
+
+        let stream = UnixStream::connect(&self.socket_path).await.with_context(|| {
+            format!(
+                "Unable to connect to tailscaled socket at {}",
+                self.socket_path.display()
+            )
+        })?;
+        let io = TokioIo::new(stream);
+        let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
+            .await
+            .context("LocalAPI HTTP handshake failed")?;
+        tokio::spawn(async move {
+            let _ = conn.await;
+        });
+
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://local-tailscaled.sock{path}"))
+            .header("Host", "local-tailscaled.sock")
+            .body(Full::new(Bytes::new()))?;
+
+        let mut resp: hyper::Response<Incoming> = sender.send_request(req).await?;
+        let status = resp.status();
         if !status.is_success() {
-            let msg = String::from_utf8_lossy(&bytes).trim().to_string();
+            let err_bytes = resp.into_body().collect().await?.to_bytes();
+            let msg = String::from_utf8_lossy(&err_bytes).trim().to_string();
             return Err(anyhow!("Failed to download waiting file ({status}): {msg}"));
         }
+
+        let total_bytes = resp
+            .headers()
+            .get(hyper::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
 
         tokio::fs::create_dir_all(dest_dir).await?;
         let safe_name = Path::new(name)
@@ -582,7 +695,25 @@ impl LocalApiClient {
             .and_then(|n| n.to_str())
             .unwrap_or("taildrop-file");
         let dest_path = unique_dest_path(dest_dir, safe_name);
-        tokio::fs::write(&dest_path, &bytes).await?;
+        let mut out_file = tokio::fs::File::create(&dest_path).await?;
+
+        let mut received: u64 = 0;
+        let body = resp.body_mut();
+        while let Some(frame_res) = body.frame().await {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                drop(out_file);
+                let _ = tokio::fs::remove_file(&dest_path).await;
+                return Err(anyhow!("Transfer cancelled"));
+            }
+            let frame = frame_res?;
+            if let Some(chunk) = frame.data_ref() {
+                out_file.write_all(chunk).await?;
+                received += chunk.len() as u64;
+                on_progress(received, total_bytes.max(received));
+            }
+        }
+        out_file.flush().await?;
+        drop(out_file);
 
         // Remove from tailscaled inbox once written safely to disk
         let _ = self.delete_waiting_file(name).await;
@@ -931,6 +1062,106 @@ struct RawDerpRegion {
     region_name: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawServeConfig {
+    #[serde(rename = "TCP")]
+    tcp: Option<HashMap<String, RawTcpPortHandler>>,
+    web: Option<HashMap<String, RawWebServerConfig>>,
+    allow_funnel: Option<HashMap<String, bool>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawTcpPortHandler {
+    #[serde(rename = "HTTPS", default)]
+    https: bool,
+    #[serde(rename = "HTTP", default)]
+    http: bool,
+    #[serde(rename = "TCPForward")]
+    tcp_forward: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawWebServerConfig {
+    handlers: Option<HashMap<String, RawHttpHandler>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawHttpHandler {
+    proxy: Option<String>,
+    path: Option<String>,
+    text: Option<String>,
+}
+
+fn parse_serve_config(raw: &RawServeConfig) -> Vec<ServeEntry> {
+    let mut entries = Vec::new();
+    let funnel_map = raw.allow_funnel.as_ref();
+
+    if let Some(ref web) = raw.web {
+        for (host_port, cfg) in web {
+            let is_funnel = funnel_map
+                .and_then(|m| m.get(host_port))
+                .copied()
+                .unwrap_or(false);
+            let scheme = raw
+                .tcp
+                .as_ref()
+                .and_then(|t| {
+                    let port = host_port.rsplit(':').next().unwrap_or("443");
+                    t.get(port)
+                })
+                .map(|h| if h.http && !h.https { "http" } else { "https" })
+                .unwrap_or("https");
+
+            if let Some(ref handlers) = cfg.handlers {
+                for (mount, h) in handlers {
+                    let (kind, target) = if let Some(ref p) = h.proxy {
+                        ("Proxy".to_string(), p.clone())
+                    } else if let Some(ref p) = h.path {
+                        ("Files".to_string(), p.clone())
+                    } else if let Some(ref t) = h.text {
+                        ("Text".to_string(), format!("\"{t}\""))
+                    } else {
+                        ("HTTP".to_string(), String::new())
+                    };
+                    let clean_host = host_port
+                        .strip_suffix(":443")
+                        .or_else(|| host_port.strip_suffix(":80"))
+                        .unwrap_or(host_port);
+                    let mount_suffix = if mount == "/" { "" } else { mount.as_str() };
+                    entries.push(ServeEntry {
+                        url: format!("{scheme}://{clean_host}{mount_suffix}"),
+                        mount_path: mount.clone(),
+                        target,
+                        kind,
+                        is_funnel,
+                    });
+                }
+            }
+        }
+    }
+
+    if let Some(ref tcp) = raw.tcp {
+        for (port, h) in tcp {
+            if let Some(ref fwd) = h.tcp_forward {
+                entries.push(ServeEntry {
+                    url: format!("tcp://:{port}"),
+                    mount_path: format!(":{port}"),
+                    target: fwd.clone(),
+                    kind: "TCP".to_string(),
+                    is_funnel: false,
+                });
+            }
+        }
+    }
+
+    entries.sort_by(|a, b| b.is_funnel.cmp(&a.is_funnel).then_with(|| a.url.cmp(&b.url)));
+    entries
+}
+
 fn convert_peer(
     raw: &RawPeer,
     users: &HashMap<String, RawUserProfile>,
@@ -963,6 +1194,10 @@ fn convert_peer(
     let user = users.get(&raw.user_id.to_string());
     let tags = raw.tags.clone().unwrap_or_default();
     let loc = raw.location.as_ref();
+    let cur_addr = raw.cur_addr.clone().filter(|s| !s.is_empty());
+    let relay = raw.relay.clone().filter(|s| !s.is_empty());
+    let (connection_path, is_direct_lan) =
+        classify_connection_path(cur_addr.as_deref(), relay.as_deref(), raw.active);
 
     let mut peer = PeerInfo {
         id: raw.public_key.clone(),
@@ -985,8 +1220,10 @@ fn convert_peer(
         user_id: raw.user_id,
         user_login_name: user.map(|u| u.login_name.clone()).unwrap_or_default(),
         user_display_name: user.map(|u| u.display_name.clone()).unwrap_or_default(),
-        cur_addr: raw.cur_addr.clone().filter(|s| !s.is_empty()),
-        relay: raw.relay.clone().filter(|s| !s.is_empty()),
+        cur_addr,
+        relay,
+        connection_path,
+        is_direct_lan,
         rx_bytes: raw.rx_bytes,
         tx_bytes: raw.tx_bytes,
         last_seen: raw.last_seen.clone().filter(|s| !s.starts_with("0001-")),

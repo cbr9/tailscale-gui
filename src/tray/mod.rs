@@ -336,66 +336,118 @@ impl Tray for TailscaleTray {
 
         if !self.state.mullvad_groups.is_empty() {
             exit_items.push(MenuItem::Separator);
-            let mut country_menus: Vec<MenuItem<Self>> = Vec::new();
-
-            for country in &self.state.mullvad_groups {
-                let mut city_items: Vec<MenuItem<Self>> = Vec::new();
-                let best_country_id = country.best_node_id.clone();
-                let best_country_label = format!("{} (Best Available)", country.country);
-
-                city_items.push(
+            // D-Bus tray menus cannot host a search box; when a tailnet has many Mullvad
+            // countries (> 15), jump straight to the searchable GTK4 Exit Nodes picker instead
+            // of spawning an unwieldy 40+ item submenu.
+            if self.state.mullvad_groups.len() > 15 {
+                exit_items.push(
                     StandardItem {
-                        label: "Best Available".into(),
-                        activate: Box::new(move |tray: &mut Self| {
-                            tray.ctrl
-                                .set_exit_node(best_country_id.clone(), Some(best_country_label.clone()));
+                        label: format!(
+                            "Search Mullvad Exit Nodes ({} countries)…",
+                            self.state.mullvad_groups.len()
+                        ),
+                        activate: Box::new(|tray: &mut Self| {
+                            tray.ctrl.show_window(Some("exit_nodes"));
                         }),
                         ..Default::default()
                     }
                     .into(),
                 );
-                city_items.push(MenuItem::Separator);
+            } else {
+                let is_gnome = std::env::var("XDG_CURRENT_DESKTOP")
+                    .map(|v| v.to_ascii_uppercase().contains("GNOME"))
+                    .unwrap_or(false);
+                let mut country_menus: Vec<MenuItem<Self>> = Vec::new();
+                country_menus.push(
+                    StandardItem {
+                        label: "Search Locations…".into(),
+                        activate: Box::new(|tray: &mut Self| {
+                            tray.ctrl.show_window(Some("exit_nodes"));
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+                country_menus.push(MenuItem::Separator);
 
-                for city in &country.cities {
-                    let best_city_id = city.best_node_id.clone();
-                    let label = format!("{}, {}", city.city, country.country);
-                    city_items.push(
-                        CheckmarkItem {
-                            label: format!("{} ({} servers)", city.city, city.nodes.len()),
-                            checked: city.active,
-                            activate: Box::new(move |tray: &mut Self| {
-                                tray.ctrl
-                                    .set_exit_node(best_city_id.clone(), Some(label.clone()));
-                            }),
-                            ..Default::default()
+                for country in &self.state.mullvad_groups {
+                    let best_country_id = country.best_node_id.clone();
+                    let best_country_label = format!("{} (Best Available)", country.country);
+
+                    if is_gnome {
+                        country_menus.push(
+                            CheckmarkItem {
+                                label: format!("{} {}", country.flag, country.country),
+                                checked: country.active,
+                                activate: Box::new(move |tray: &mut Self| {
+                                    tray.ctrl.set_exit_node(
+                                        best_country_id.clone(),
+                                        Some(best_country_label.clone()),
+                                    );
+                                }),
+                                ..Default::default()
+                            }
+                            .into(),
+                        );
+                    } else {
+                        let mut city_items: Vec<MenuItem<Self>> = Vec::new();
+                        city_items.push(
+                            StandardItem {
+                                label: "Best Available".into(),
+                                activate: Box::new(move |tray: &mut Self| {
+                                    tray.ctrl.set_exit_node(
+                                        best_country_id.clone(),
+                                        Some(best_country_label.clone()),
+                                    );
+                                }),
+                                ..Default::default()
+                            }
+                            .into(),
+                        );
+                        city_items.push(MenuItem::Separator);
+
+                        for city in &country.cities {
+                            let best_city_id = city.best_node_id.clone();
+                            let label = format!("{}, {}", city.city, country.country);
+                            city_items.push(
+                                CheckmarkItem {
+                                    label: format!("{} ({} servers)", city.city, city.nodes.len()),
+                                    checked: city.active,
+                                    activate: Box::new(move |tray: &mut Self| {
+                                        tray.ctrl
+                                            .set_exit_node(best_city_id.clone(), Some(label.clone()));
+                                    }),
+                                    ..Default::default()
+                                }
+                                .into(),
+                            );
                         }
-                        .into(),
-                    );
+
+                        let country_label = if country.active {
+                            format!("{} {} ✓", country.flag, country.country)
+                        } else {
+                            format!("{} {}", country.flag, country.country)
+                        };
+                        country_menus.push(
+                            SubMenu {
+                                label: country_label,
+                                submenu: city_items,
+                                ..Default::default()
+                            }
+                            .into(),
+                        );
+                    }
                 }
 
-                let country_label = if country.active {
-                    format!("{} {} ✓", country.flag, country.country)
-                } else {
-                    format!("{} {}", country.flag, country.country)
-                };
-                country_menus.push(
+                exit_items.push(
                     SubMenu {
-                        label: country_label,
-                        submenu: city_items,
+                        label: "Mullvad VPN".into(),
+                        submenu: country_menus,
                         ..Default::default()
                     }
                     .into(),
                 );
             }
-
-            exit_items.push(
-                SubMenu {
-                    label: "Mullvad VPN".into(),
-                    submenu: country_menus,
-                    ..Default::default()
-                }
-                .into(),
-            );
         }
 
         let exit_menu_label = match &self.state.active_exit_node {

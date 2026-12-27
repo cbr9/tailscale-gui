@@ -226,6 +226,39 @@ impl MockBackend {
             .map(|p| p.network_domain.clone())
             .unwrap_or_else(|| "tail9a2c1.ts.net".into());
 
+        let peers: Vec<PeerInfo> = guard
+            .peers
+            .iter()
+            .cloned()
+            .map(|mut p| {
+                let (path, is_lan) = classify_connection_path(
+                    p.cur_addr.as_deref(),
+                    p.relay.as_deref(),
+                    p.active,
+                );
+                p.connection_path = path;
+                p.is_direct_lan = is_lan;
+                p
+            })
+            .collect();
+
+        let serve_entries = vec![
+            ServeEntry {
+                url: format!("https://thinkpad-linux.{tailnet_name}"),
+                mount_path: "/".into(),
+                target: "http://127.0.0.1:3000".into(),
+                kind: "Proxy".into(),
+                is_funnel: true,
+            },
+            ServeEntry {
+                url: format!("https://thinkpad-linux.{tailnet_name}/docs"),
+                mount_path: "/docs".into(),
+                target: "/home/alex/docs".into(),
+                kind: "Files".into(),
+                is_funnel: false,
+            },
+        ];
+
         AppState {
             backend_state: if guard.connected {
                 "Running".into()
@@ -242,7 +275,7 @@ impl MockBackend {
             daemon_reachable: true,
             demo_mode: true,
             self_node: Some(guard.self_node.clone()),
-            peers: guard.peers.clone(),
+            peers,
             active_exit_node: active_exit,
             personal_exits,
             mullvad_groups,
@@ -251,6 +284,7 @@ impl MockBackend {
             profiles: guard.profiles.clone(),
             waiting_files: guard.waiting_files.clone(),
             file_targets,
+            serve_entries,
             updated_at: Utc::now(),
         }
     }
@@ -371,10 +405,15 @@ impl MockBackend {
         })
     }
 
+    pub async fn bugreport(&self) -> Result<String> {
+        Ok("BUG-demo-20261227000000Z-a1b2c3d4e5f6".to_string())
+    }
+
     pub async fn send_file<F>(
         &self,
         _peer_id: &str,
         file_path: &Path,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
         mut on_progress: F,
     ) -> Result<()>
     where
@@ -386,13 +425,33 @@ impl MockBackend {
             .unwrap_or(1024 * 256);
         let steps = 8u64;
         for i in 1..=steps {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(anyhow!("Transfer cancelled"));
+            }
             tokio::time::sleep(std::time::Duration::from_millis(70)).await;
             on_progress(total * i / steps, total);
         }
         Ok(())
     }
 
-    pub async fn receive_waiting_file(&self, name: &str, dest_dir: &Path) -> Result<PathBuf> {
+    pub async fn receive_waiting_file<F>(
+        &self,
+        name: &str,
+        dest_dir: &Path,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        mut on_progress: F,
+    ) -> Result<PathBuf>
+    where
+        F: FnMut(u64, u64) + Send,
+    {
+        let total = 1024u64 * 128;
+        for i in 1..=4u64 {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(anyhow!("Transfer cancelled"));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            on_progress(total * i / 4, total);
+        }
         tokio::fs::create_dir_all(dest_dir).await?;
         let dest = unique_dest_path(dest_dir, name);
         tokio::fs::write(&dest, format!("Demo Taildrop content for {name}\n")).await?;
@@ -444,6 +503,7 @@ fn mullvad_peer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
     use tempfile::tempdir;
 
     #[tokio::test]
@@ -454,6 +514,11 @@ mod tests {
         assert!(initial.active_exit_node.is_none());
         assert_eq!(initial.waiting_files.len(), 2);
         assert!(initial.mullvad_groups.len() >= 4);
+        assert_eq!(initial.serve_entries.len(), 2);
+        assert!(initial
+            .peers
+            .iter()
+            .any(|p| p.display_name == "macbook-pro" && p.is_direct_lan));
 
         // Select Mullvad exit node
         mock.edit_prefs(&PrefsPatch {
@@ -467,10 +532,15 @@ mod tests {
         assert!(active.is_mullvad);
         assert_eq!(active.name, "Frankfurt, Germany");
 
-        // Receive waiting Taildrop file
+        // Receive waiting Taildrop file with streaming progress
         let dir = tempdir().unwrap();
         let saved = mock
-            .receive_waiting_file("architecture-notes.pdf", dir.path())
+            .receive_waiting_file(
+                "architecture-notes.pdf",
+                dir.path(),
+                Arc::new(AtomicBool::new(false)),
+                |_, _| {},
+            )
             .await
             .unwrap();
         assert!(saved.exists());

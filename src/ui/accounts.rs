@@ -45,6 +45,19 @@ impl AccountsPage {
             });
         }
         actions_group.add(&add_row);
+
+        let custom_row = adw::ButtonRow::builder()
+            .title("Custom Control Server / Auth Key…")
+            .start_icon_name("network-server-symbolic")
+            .build();
+        {
+            let ctrl_c = ctrl.clone();
+            custom_row.connect_activated(move |r| {
+                let parent = r.root().and_downcast::<gtk4::Window>();
+                show_custom_login_dialog(parent.as_ref(), &ctrl_c);
+            });
+        }
+        actions_group.add(&custom_row);
         page.add(&actions_group);
 
         Self {
@@ -206,4 +219,59 @@ impl AccountsPage {
             }
         }
     }
+}
+
+fn show_custom_login_dialog(parent: Option<&gtk4::Window>, ctrl: &AppController) {
+    let dialog = adw::Dialog::builder()
+        .title("Custom Control Server / Auth Key")
+        .content_width(440)
+        .content_height(320)
+        .build();
+
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+
+    let page = adw::PreferencesPage::new();
+    let group = adw::PreferencesGroup::builder()
+        .title("Headscale or Pre-Auth Key Login")
+        .description("Leave Control Server blank to use the default Tailscale coordination server")
+        .build();
+
+    let url_entry = adw::EntryRow::builder()
+        .title("Control Server URL (e.g. https://headscale.example.com)")
+        .build();
+    group.add(&url_entry);
+
+    let key_entry = adw::PasswordEntryRow::builder()
+        .title("Pre-Auth Key (optional, tskey-auth-…)")
+        .build();
+    group.add(&key_entry);
+    page.add(&group);
+
+    let submit_group = adw::PreferencesGroup::new();
+    let connect_row = adw::ButtonRow::builder()
+        .title("Connect")
+        .build();
+    connect_row.add_css_class("suggested-action");
+    {
+        let ctrl_c = ctrl.clone();
+        let dlg_c = dialog.clone();
+        let url_c = url_entry.clone();
+        let key_c = key_entry.clone();
+        connect_row.connect_activated(move |_| {
+            let url = url_c.text().trim().to_string();
+            let key = key_c.text().trim().to_string();
+            ctrl_c.login_with_options(
+                (!url.is_empty()).then_some(url),
+                (!key.is_empty()).then_some(key),
+            );
+            dlg_c.close();
+        });
+    }
+    submit_group.add(&connect_row);
+    page.add(&submit_group);
+
+    toolbar.set_content(Some(&page));
+    dialog.set_child(Some(&toolbar));
+    dialog.present(parent);
 }

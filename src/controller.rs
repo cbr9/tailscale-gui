@@ -4,8 +4,9 @@ use crate::tailscale::types::*;
 use crate::tailscale::Backend;
 use crate::tray::TailscaleTray;
 use chrono::Utc;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::runtime::Handle;
@@ -26,11 +27,12 @@ pub struct AppController {
     rt: Handle,
     backend: Backend,
     state: Arc<RwLock<AppState>>,
-    has_loaded: Arc<std::sync::atomic::AtomicBool>,
+    has_loaded: Arc<AtomicBool>,
     config: Arc<RwLock<AppConfig>>,
     ui_tx: async_channel::Sender<UiEvent>,
     tray_handle: Arc<Mutex<Option<ksni::Handle<TailscaleTray>>>>,
     seen_waiting_files: Arc<Mutex<HashSet<String>>>,
+    active_transfers: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 
 impl AppController {
@@ -44,11 +46,12 @@ impl AppController {
             rt,
             backend,
             state: Arc::new(RwLock::new(AppState::default())),
-            has_loaded: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            has_loaded: Arc::new(AtomicBool::new(false)),
             config: Arc::new(RwLock::new(config)),
             ui_tx,
             tray_handle: Arc::new(Mutex::new(None)),
             seen_waiting_files: Arc::new(Mutex::new(HashSet::new())),
+            active_transfers: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -380,6 +383,7 @@ impl AppController {
     pub fn login_interactive(&self) {
         let ctrl = self.clone();
         self.rt.spawn(async move {
+            ctrl.set_busy(true);
             match ctrl.backend.login_interactive().await {
                 Ok(()) => {
                     ctrl.refresh_now().await;
@@ -389,7 +393,51 @@ impl AppController {
                 }
                 Err(err) => ctrl.toast_error(format!("Login failed: {err}")),
             }
+            ctrl.set_busy(false);
         });
+    }
+
+    pub fn login_with_options(&self, control_url: Option<String>, auth_key: Option<String>) {
+        let ctrl = self.clone();
+        self.rt.spawn(async move {
+            ctrl.set_busy(true);
+            match ctrl
+                .backend
+                .login_with_options(control_url.as_deref(), auth_key.as_deref())
+                .await
+            {
+                Ok(()) => {
+                    ctrl.refresh_now().await;
+                    if let Some(url) = ctrl.current_state().auth_url {
+                        let _ = desktop::open_url(&url);
+                    }
+                    ctrl.toast_info("Login initiated");
+                }
+                Err(err) => ctrl.toast_error(format!("Login failed: {err}")),
+            }
+            ctrl.set_busy(false);
+        });
+    }
+
+    pub fn generate_bugreport(
+        &self,
+        on_result: impl FnOnce(Result<String, String>) + Send + 'static,
+    ) {
+        let ctrl = self.clone();
+        self.rt.spawn(async move {
+            ctrl.set_busy(true);
+            let res = ctrl.backend.bugreport().await.map_err(|e| e.to_string());
+            ctrl.set_busy(false);
+            on_result(res);
+        });
+    }
+
+    pub fn cancel_transfer(&self, transfer_id: &str) {
+        if let Ok(guard) = self.active_transfers.lock() {
+            if let Some(flag) = guard.get(transfer_id) {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
     }
 
     pub fn logout(&self) {
@@ -408,6 +456,7 @@ impl AppController {
     pub fn switch_profile(&self, profile_id: String) {
         let ctrl = self.clone();
         self.rt.spawn(async move {
+            ctrl.set_busy(true);
             match ctrl.backend.switch_profile(&profile_id).await {
                 Ok(()) => {
                     ctrl.refresh_now().await;
@@ -415,6 +464,7 @@ impl AppController {
                 }
                 Err(err) => ctrl.toast_error(format!("Switch account failed: {err}")),
             }
+            ctrl.set_busy(false);
         });
     }
 
@@ -471,11 +521,11 @@ impl AppController {
                     .await
                     .map(|m| m.len())
                     .unwrap_or(0);
-                let transfer_id = format!(
-                    "send-{}-{}",
-                    Utc::now().timestamp_millis(),
-                    file_name
-                );
+                let transfer_id = format!("send-{}-{}", Utc::now().timestamp_millis(), file_name);
+                let cancel_flag = Arc::new(AtomicBool::new(false));
+                if let Ok(mut guard) = ctrl.active_transfers.lock() {
+                    guard.insert(transfer_id.clone(), cancel_flag.clone());
+                }
 
                 let _ = ctrl
                     .ui_tx
@@ -500,7 +550,7 @@ impl AppController {
 
                 let result = ctrl
                     .backend
-                    .send_file(&peer_id, &path, move |sent, total| {
+                    .send_file(&peer_id, &path, cancel_flag, move |sent, total| {
                         let _ = tx_prog.try_send(UiEvent::TransferUpdated(TransferProgress {
                             id: tid.clone(),
                             direction: "send".into(),
@@ -515,6 +565,10 @@ impl AppController {
                         }));
                     })
                     .await;
+
+                if let Ok(mut guard) = ctrl.active_transfers.lock() {
+                    guard.remove(&transfer_id);
+                }
 
                 match result {
                     Ok(()) => {
@@ -557,7 +611,7 @@ impl AppController {
                                 timestamp: Utc::now(),
                             }))
                             .await;
-                        ctrl.toast_error(format!("Failed to send {file_name}: {err}"));
+                        ctrl.toast_error(format!("Send {file_name}: {err}"));
                     }
                 }
             }
@@ -568,12 +622,66 @@ impl AppController {
         let ctrl = self.clone();
         self.rt.spawn(async move {
             let transfer_id = format!("recv-{}-{}", Utc::now().timestamp_millis(), name);
-            match ctrl.backend.receive_waiting_file(&name, &dest_dir).await {
+            let cancel_flag = Arc::new(AtomicBool::new(false));
+            if let Ok(mut guard) = ctrl.active_transfers.lock() {
+                guard.insert(transfer_id.clone(), cancel_flag.clone());
+            }
+
+            let initial_size = ctrl
+                .current_state()
+                .waiting_files
+                .iter()
+                .find(|f| f.name == name)
+                .map(|f| f.size)
+                .unwrap_or(0);
+
+            let _ = ctrl
+                .ui_tx
+                .send(UiEvent::TransferUpdated(TransferProgress {
+                    id: transfer_id.clone(),
+                    direction: "receive".into(),
+                    file_name: name.clone(),
+                    peer_name: "Taildrop".into(),
+                    total_bytes: initial_size,
+                    transferred_bytes: 0,
+                    status: "transferring".into(),
+                    error: None,
+                    saved_path: None,
+                    timestamp: Utc::now(),
+                }))
+                .await;
+
+            let tx_prog = ctrl.ui_tx.clone();
+            let tid = transfer_id.clone();
+            let fname = name.clone();
+            let res = ctrl
+                .backend
+                .receive_waiting_file(&name, &dest_dir, cancel_flag, move |recvd, total| {
+                    let _ = tx_prog.try_send(UiEvent::TransferUpdated(TransferProgress {
+                        id: tid.clone(),
+                        direction: "receive".into(),
+                        file_name: fname.clone(),
+                        peer_name: "Taildrop".into(),
+                        total_bytes: total.max(initial_size),
+                        transferred_bytes: recvd,
+                        status: "transferring".into(),
+                        error: None,
+                        saved_path: None,
+                        timestamp: Utc::now(),
+                    }));
+                })
+                .await;
+
+            if let Ok(mut guard) = ctrl.active_transfers.lock() {
+                guard.remove(&transfer_id);
+            }
+
+            match res {
                 Ok(saved_path) => {
                     let size = tokio::fs::metadata(&saved_path)
                         .await
                         .map(|m| m.len())
-                        .unwrap_or(0);
+                        .unwrap_or(initial_size);
                     let _ = ctrl
                         .ui_tx
                         .send(UiEvent::TransferUpdated(TransferProgress {
@@ -599,7 +707,22 @@ impl AppController {
                     }
                 }
                 Err(err) => {
-                    ctrl.toast_error(format!("Failed to save {name}: {err}"));
+                    let _ = ctrl
+                        .ui_tx
+                        .send(UiEvent::TransferUpdated(TransferProgress {
+                            id: transfer_id,
+                            direction: "receive".into(),
+                            file_name: name.clone(),
+                            peer_name: "Taildrop".into(),
+                            total_bytes: initial_size,
+                            transferred_bytes: 0,
+                            status: "failed".into(),
+                            error: Some(err.to_string()),
+                            saved_path: None,
+                            timestamp: Utc::now(),
+                        }))
+                        .await;
+                    ctrl.toast_error(format!("Receive {name}: {err}"));
                 }
             }
         });

@@ -557,6 +557,19 @@ impl TaildropPage {
                 bar.set_valign(gtk4::Align::Center);
                 bar.set_width_request(120);
                 row.add_suffix(&bar);
+
+                let cancel_btn = gtk4::Button::builder()
+                    .icon_name("process-stop-symbolic")
+                    .valign(gtk4::Align::Center)
+                    .tooltip_text("Cancel transfer")
+                    .build();
+                cancel_btn.add_css_class("flat");
+                let ctrl = self.ctrl.clone();
+                let tid = t.id.clone();
+                cancel_btn.connect_clicked(move |_| {
+                    ctrl.cancel_transfer(&tid);
+                });
+                row.add_suffix(&cancel_btn);
             } else if t.status == "completed" {
                 let badge = gtk4::Label::new(Some("Done"));
                 badge.add_css_class("badge-mullvad");

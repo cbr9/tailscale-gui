@@ -25,6 +25,7 @@ pub struct AppState {
     pub profiles: Vec<ProfileInfo>,
     pub waiting_files: Vec<WaitingFile>,
     pub file_targets: Vec<FileTarget>,
+    pub serve_entries: Vec<ServeEntry>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -63,6 +64,8 @@ pub struct PeerInfo {
     pub user_display_name: String,
     pub cur_addr: Option<String>,
     pub relay: Option<String>,
+    pub connection_path: String, // "Direct LAN", "Direct", "DERP <region>", or ""
+    pub is_direct_lan: bool,
     pub rx_bytes: u64,
     pub tx_bytes: u64,
     pub last_seen: Option<String>,
@@ -271,6 +274,47 @@ pub struct NetCheckReport {
     pub preferred_derp: i32,
     pub preferred_derp_name: String,
     pub derp_latencies: Vec<DerpLatency>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServeEntry {
+    pub url: String,
+    pub mount_path: String,
+    pub target: String,
+    pub kind: String, // "Proxy", "Files", "Text", "TCP"
+    pub is_funnel: bool,
+}
+
+/// Classifies a peer's active connection path into `(label, is_direct_lan)` from `cur_addr` and `relay`.
+pub fn classify_connection_path(
+    cur_addr: Option<&str>,
+    relay: Option<&str>,
+    active: bool,
+) -> (String, bool) {
+    if let Some(addr) = cur_addr.filter(|s| !s.is_empty()) {
+        if let Ok(sock) = addr.parse::<std::net::SocketAddr>() {
+            let is_lan = match sock.ip() {
+                std::net::IpAddr::V4(v4) => {
+                    v4.is_private() || v4.is_link_local() || v4.is_loopback()
+                }
+                std::net::IpAddr::V6(v6) => {
+                    v6.is_unique_local() || v6.is_unicast_link_local() || v6.is_loopback()
+                }
+            };
+            if is_lan {
+                return ("Direct LAN".to_string(), true);
+            }
+            return ("Direct".to_string(), false);
+        }
+        return ("Direct".to_string(), false);
+    }
+    if active {
+        if let Some(r) = relay.filter(|s| !s.is_empty()) {
+            return (format!("DERP {r}"), false);
+        }
+    }
+    (String::new(), false)
 }
 
 pub fn format_bytes(bytes: u64) -> String {

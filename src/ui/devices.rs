@@ -335,6 +335,50 @@ impl DevicesPage {
         });
         row.add_prefix(&dot);
 
+        // Direct LAN / Direct WAN / DERP badge
+        if !peer.connection_path.is_empty() {
+            let label_text = if peer.is_direct_lan {
+                "LAN"
+            } else {
+                &peer.connection_path
+            };
+            let badge = gtk4::Label::new(Some(label_text));
+            badge.add_css_class(if peer.is_direct_lan {
+                "badge-mullvad"
+            } else {
+                "badge-pill"
+            });
+            badge.set_valign(gtk4::Align::Center);
+            badge.set_tooltip_text(Some(if peer.is_direct_lan {
+                "Direct LAN connection"
+            } else {
+                &peer.connection_path
+            }));
+            row.add_suffix(&badge);
+        }
+
+        // One-click SSH terminal button when Tailscale SSH is enabled on peer
+        if peer.ssh_host_keys && peer.online {
+            let ssh_btn = gtk4::Button::builder()
+                .icon_name("utilities-terminal-symbolic")
+                .valign(gtk4::Align::Center)
+                .tooltip_text("Connect via SSH in terminal")
+                .build();
+            ssh_btn.add_css_class("flat");
+            let target = if !peer.dns_name.is_empty() {
+                peer.dns_name.trim_end_matches('.').to_string()
+            } else {
+                peer.ipv4.clone()
+            };
+            let ctrl = self.ctrl.clone();
+            ssh_btn.connect_clicked(move |_| {
+                if let Err(err) = desktop::launch_ssh_terminal(&target) {
+                    ctrl.toast_error(err);
+                }
+            });
+            row.add_suffix(&ssh_btn);
+        }
+
         // Copy IP button
         let copy_btn = gtk4::Button::builder()
             .icon_name("edit-copy-symbolic")
@@ -459,6 +503,9 @@ fn show_peer_detail_dialog(
         "MagicDNS",
         peer.dns_name.trim_end_matches('.'),
     );
+    if !peer.connection_path.is_empty() {
+        add_kv(&info_group, "Connection Path", &peer.connection_path);
+    }
     if let Some(ref addr) = peer.cur_addr {
         add_kv(&info_group, "Direct Endpoint", addr);
     }

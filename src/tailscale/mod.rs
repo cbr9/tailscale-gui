@@ -46,6 +46,24 @@ impl Backend {
         }
     }
 
+    pub async fn login_with_options(
+        &self,
+        control_url: Option<&str>,
+        auth_key: Option<&str>,
+    ) -> Result<()> {
+        match self {
+            Self::Live(c) => c.login_with_options(control_url, auth_key).await,
+            Self::Mock(_) => Ok(()),
+        }
+    }
+
+    pub async fn bugreport(&self) -> Result<String> {
+        match self {
+            Self::Live(c) => c.bugreport().await,
+            Self::Mock(m) => m.bugreport().await,
+        }
+    }
+
     pub async fn logout(&self) -> Result<()> {
         match self {
             Self::Live(c) => c.logout().await,
@@ -105,21 +123,35 @@ impl Backend {
         &self,
         peer_id: &str,
         file_path: &Path,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
         on_progress: F,
     ) -> Result<()>
     where
         F: FnMut(u64, u64) + Send,
     {
         match self {
-            Self::Live(c) => c.send_file(peer_id, file_path, on_progress).await,
-            Self::Mock(m) => m.send_file(peer_id, file_path, on_progress).await,
+            Self::Live(c) => c.send_file(peer_id, file_path, cancel, on_progress).await,
+            Self::Mock(m) => m.send_file(peer_id, file_path, cancel, on_progress).await,
         }
     }
 
-    pub async fn receive_waiting_file(&self, name: &str, dest_dir: &Path) -> Result<PathBuf> {
+    pub async fn receive_waiting_file<F>(
+        &self,
+        name: &str,
+        dest_dir: &Path,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        on_progress: F,
+    ) -> Result<PathBuf>
+    where
+        F: FnMut(u64, u64) + Send,
+    {
         match self {
-            Self::Live(c) => c.receive_waiting_file(name, dest_dir).await,
-            Self::Mock(m) => m.receive_waiting_file(name, dest_dir).await,
+            Self::Live(c) => c
+                .receive_waiting_file(name, dest_dir, cancel, on_progress)
+                .await,
+            Self::Mock(m) => m
+                .receive_waiting_file(name, dest_dir, cancel, on_progress)
+                .await,
         }
     }
 

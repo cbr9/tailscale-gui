@@ -260,6 +260,49 @@ impl PreferencesPage {
             .subtitle("Unknown")
             .build();
         diag_group.add(&version_row);
+
+        let bugreport_row = adw::ActionRow::builder()
+            .title("Bugreport Identifier")
+            .subtitle("Generate a diagnostic ID to share with Tailscale support")
+            .build();
+        let bug_btn = gtk4::Button::builder()
+            .label("Generate")
+            .valign(gtk4::Align::Center)
+            .build();
+        bug_btn.add_css_class("flat");
+        {
+            let ctrl_c = ctrl.clone();
+            let row_c = bugreport_row.clone();
+            bug_btn.connect_clicked(move |btn| {
+                btn.set_sensitive(false);
+                row_c.set_subtitle("Generating bugreport ID…");
+                let (tx, rx) = async_channel::bounded(1);
+                ctrl_c.generate_bugreport(move |res| {
+                    let _ = tx.try_send(res);
+                });
+                let btn_inner = btn.clone();
+                let row_inner = row_c.clone();
+                let ctrl_inner = ctrl_c.clone();
+                glib::spawn_future_local(async move {
+                    if let Ok(res) = rx.recv().await {
+                        match res {
+                            Ok(id) => {
+                                row_inner.set_subtitle(&id);
+                                if let Some(d) = gtk4::gdk::Display::default() {
+                                    d.clipboard().set_text(&id);
+                                }
+                                let _ = desktop::copy_to_clipboard(&id);
+                                ctrl_inner.toast_info(format!("Copied bugreport ID: {id}"));
+                            }
+                            Err(err) => row_inner.set_subtitle(&format!("Failed: {err}")),
+                        }
+                    }
+                    btn_inner.set_sensitive(true);
+                });
+            });
+        }
+        bugreport_row.add_suffix(&bug_btn);
+        diag_group.add(&bugreport_row);
         page.add(&diag_group);
 
         // Wire Tailscale network switches

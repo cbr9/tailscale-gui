@@ -41,21 +41,21 @@ Tailscale on Linux requires setting your user as the daemon operator so the GUI 
 sudo tailscale set --operator=$USER
 ```
 
-### 2. System libraries (for building from source)
+### 2. System libraries (for building from source — requires GTK ≥ 4.18 & Libadwaita ≥ 1.9)
 
-**Ubuntu / Debian:**
+**Ubuntu 26.04+ / Debian:**
 ```bash
-sudo apt install libgtk-4-dev libadwaita-1-dev pkg-config build-essential
+sudo apt install libgtk-4-dev libadwaita-1-dev libdbus-1-dev pkg-config build-essential
 ```
 
-**Fedora:**
+**Fedora 44+:**
 ```bash
-sudo dnf install gtk4-devel libadwaita-devel pkgconf-pkg-config gcc
+sudo dnf install gtk4-devel libadwaita-devel dbus-devel pkgconf-pkg-config gcc
 ```
 
 **Arch Linux:**
 ```bash
-sudo pacman -S gtk4 libadwaita pkgconf base-devel
+sudo pacman -S gtk4 libadwaita dbus pkgconf base-devel
 ```
 
 *(Optional for clipboard & notifications: `wl-clipboard` on Wayland or `xclip` on X11, and `libnotify` for `notify-send`.)*

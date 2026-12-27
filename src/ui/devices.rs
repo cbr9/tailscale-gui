@@ -51,21 +51,17 @@ impl DevicesPage {
             .build();
         controls_box.append(&search_entry);
 
-        let filter_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        let btn_all = gtk4::ToggleButton::with_label("All");
-        btn_all.set_active(true);
-        let btn_online = gtk4::ToggleButton::with_label("Online");
-        btn_online.set_group(Some(&btn_all));
-        let btn_exits = gtk4::ToggleButton::with_label("Exit Nodes");
-        btn_exits.set_group(Some(&btn_all));
-        let btn_subnets = gtk4::ToggleButton::with_label("Subnet Routers");
-        btn_subnets.set_group(Some(&btn_all));
-
-        for btn in [&btn_all, &btn_online, &btn_exits, &btn_subnets] {
-            btn.add_css_class("pill");
-            filter_box.append(btn);
+        let toggle_group = adw::ToggleGroup::builder().homogeneous(true).build();
+        for (name, label) in [
+            ("all", "All"),
+            ("online", "Online"),
+            ("exits", "Exit Nodes"),
+            ("subnets", "Subnet Routers"),
+        ] {
+            toggle_group.add(adw::Toggle::builder().name(name).label(label).build());
         }
-        controls_box.append(&filter_box);
+        toggle_group.set_active_name(Some("all"));
+        controls_box.append(&toggle_group);
         controls_group.add(&controls_box);
         page.add(&controls_group);
 
@@ -101,18 +97,17 @@ impl DevicesPage {
                 this_c.rebuild_peer_lists();
             });
         }
-        for (btn, mode) in [
-            (btn_all, DeviceFilter::All),
-            (btn_online, DeviceFilter::Online),
-            (btn_exits, DeviceFilter::ExitNodes),
-            (btn_subnets, DeviceFilter::Subnets),
-        ] {
+        {
             let this_c = this.clone();
-            btn.connect_toggled(move |b| {
-                if b.is_active() {
-                    *this_c.filter.borrow_mut() = mode;
-                    this_c.rebuild_peer_lists();
-                }
+            toggle_group.connect_active_name_notify(move |tg| {
+                let mode = match tg.active_name().as_deref() {
+                    Some("online") => DeviceFilter::Online,
+                    Some("exits") => DeviceFilter::ExitNodes,
+                    Some("subnets") => DeviceFilter::Subnets,
+                    _ => DeviceFilter::All,
+                };
+                *this_c.filter.borrow_mut() = mode;
+                this_c.rebuild_peer_lists();
             });
         }
 
@@ -385,15 +380,11 @@ fn show_peer_detail_dialog(
     ctrl: &AppController,
     peer: &PeerInfo,
 ) {
-    let dialog = adw::Window::builder()
+    let dialog = adw::Dialog::builder()
         .title(&peer.display_name)
-        .default_width(440)
-        .default_height(460)
-        .modal(true)
+        .content_width(440)
+        .content_height(460)
         .build();
-    if let Some(p) = parent {
-        dialog.set_transient_for(Some(p));
-    }
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&adw::HeaderBar::new());
@@ -514,6 +505,6 @@ fn show_peer_detail_dialog(
     page.add(&ping_group);
 
     toolbar.set_content(Some(&page));
-    dialog.set_content(Some(&toolbar));
-    dialog.present();
+    dialog.set_child(Some(&toolbar));
+    dialog.present(parent);
 }

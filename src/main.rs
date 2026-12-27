@@ -153,7 +153,7 @@ fn main() {
             ctrl_cmd.show_window(None);
         }
 
-        0
+        gtk4::glib::ExitCode::SUCCESS
     });
 
     app.run();

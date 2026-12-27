@@ -30,20 +30,21 @@ impl AccountsPage {
             .title("Fast User Switching")
             .description("Switch between multiple Tailscale accounts and tailnets without losing your session")
             .build();
+        page.add(&profiles_group);
 
-        let add_btn = gtk4::Button::builder()
-            .label("Add Account…")
-            .valign(gtk4::Align::Center)
+        let actions_group = adw::PreferencesGroup::new();
+        let add_row = adw::ButtonRow::builder()
+            .title("Add Account…")
+            .start_icon_name("list-add-symbolic")
             .build();
-        add_btn.add_css_class("flat");
         {
             let ctrl_c = ctrl.clone();
-            add_btn.connect_clicked(move |_| {
+            add_row.connect_activated(move |_| {
                 ctrl_c.add_account();
             });
         }
-        profiles_group.set_header_suffix(Some(&add_btn));
-        page.add(&profiles_group);
+        actions_group.add(&add_row);
+        page.add(&actions_group);
 
         Self {
             root: page.upcast(),

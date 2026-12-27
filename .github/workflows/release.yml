@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0)"
+        description: "Release tag (e.g. v0.3.0)"
         required: true
-        default: "v0.1.0"
+        default: "v0.3.0"
 
 permissions:
   contents: write
@@ -21,6 +21,8 @@ jobs:
   build:
     name: Build (${{ matrix.nix_system }})
     runs-on: ${{ matrix.runner }}
+    container:
+      image: fedora:44
     strategy:
       fail-fast: false
       matrix:
@@ -43,16 +45,20 @@ jobs:
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Install GTK4 & Libadwaita development libraries
+      - name: Install GTK4, Libadwaita 1.9, and Rust toolchain
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            libgtk-4-dev \
-            libadwaita-1-dev \
-            libdbus-1-dev \
-            pkg-config
-
-      - uses: dtolnay/rust-toolchain@stable
+          dnf install -y -q \
+            gtk4-devel \
+            libadwaita-devel \
+            dbus-devel \
+            pkgconf-pkg-config \
+            gcc \
+            binutils \
+            openssl \
+            tar \
+            gzip \
+            cargo \
+            rust
 
       - uses: Swatinem/rust-cache@v2
 

@@ -11,23 +11,24 @@ env:
 
 jobs:
   build-and-test:
-    name: Build & Test (Ubuntu 24.04)
+    name: Build & Test (Fedora 44 / Libadwaita 1.9)
     runs-on: ubuntu-24.04
+    container:
+      image: fedora:44
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install GTK4 & Libadwaita development libraries
+      - name: Install GTK4, Libadwaita 1.9, and Rust toolchain
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            libgtk-4-dev \
-            libadwaita-1-dev \
-            libdbus-1-dev \
-            pkg-config
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+          dnf install -y -q \
+            gtk4-devel \
+            libadwaita-devel \
+            dbus-devel \
+            pkgconf-pkg-config \
+            gcc \
+            cargo \
+            clippy \
+            rust
 
       - uses: Swatinem/rust-cache@v2
 

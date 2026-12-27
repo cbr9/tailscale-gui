@@ -29,7 +29,7 @@ pub fn build_main_window(
     ui_rx: async_channel::Receiver<UiEvent>,
     start_minimized: bool,
 ) -> adw::ApplicationWindow {
-    // Load custom CSS
+    // Load custom CSS using modern Libadwaita CSS custom properties
     if let Some(display) = gdk::Display::default() {
         let provider = gtk4::CssProvider::new();
         provider.load_from_string(CSS);
@@ -46,8 +46,8 @@ pub fn build_main_window(
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Tailscale")
-        .default_width(820)
-        .default_height(640)
+        .default_width(920)
+        .default_height(660)
         .build();
 
     // Hide to system tray when user closes the window
@@ -98,32 +98,56 @@ pub fn build_main_window(
         "emblem-system-symbolic",
     );
 
-    // Header bar
-    let header = adw::HeaderBar::new();
-    let switcher = adw::ViewSwitcher::builder()
+    // Libadwaita 1.9 ViewSwitcherSidebar inside NavigationSplitView
+    let sidebar_switcher = adw::ViewSwitcherSidebar::builder()
         .stack(&view_stack)
-        .policy(adw::ViewSwitcherPolicy::Wide)
         .build();
-    header.set_title_widget(Some(&switcher));
 
-    // Left: Connect switch + status pill
-    let left_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let sidebar_header = adw::HeaderBar::new();
     let connect_switch = gtk4::Switch::builder()
         .valign(gtk4::Align::Center)
         .tooltip_text("Connect or disconnect Tailscale")
         .build();
+    sidebar_header.pack_start(&connect_switch);
+
+    // Menu button (Admin Console, Keyboard Shortcuts, About, Quit)
+    let menu = gio::Menu::new();
+    menu.append(Some("Open Admin Console"), Some("app.admin-console"));
+    let help_section = gio::Menu::new();
+    help_section.append(Some("Keyboard Shortcuts"), Some("app.shortcuts"));
+    help_section.append(Some("About Tailscale GUI"), Some("app.about"));
+    menu.append_section(None, &help_section);
+    let quit_section = gio::Menu::new();
+    quit_section.append(Some("Quit Tailscale GUI"), Some("app.quit"));
+    menu.append_section(None, &quit_section);
+
+    let menu_btn = gtk4::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .menu_model(&menu)
+        .tooltip_text("Main Menu")
+        .build();
+    sidebar_header.pack_end(&menu_btn);
+
+    let sidebar_toolbar = adw::ToolbarView::new();
+    sidebar_toolbar.add_top_bar(&sidebar_header);
+    sidebar_toolbar.set_content(Some(&sidebar_switcher));
+
+    let sidebar_page = adw::NavigationPage::builder()
+        .title("Tailscale")
+        .child(&sidebar_toolbar)
+        .build();
+
+    // Content header bar
+    let content_header = adw::HeaderBar::new();
     let status_pill = gtk4::Label::new(Some("Connecting…"));
     status_pill.add_css_class("status-pill");
     status_pill.add_css_class("status-disconnected");
     status_pill.set_valign(gtk4::Align::Center);
-    left_box.append(&connect_switch);
-    left_box.append(&status_pill);
-    header.pack_start(&left_box);
+    content_header.set_title_widget(Some(&status_pill));
 
-    // Right: Refresh button + App menu
     let refresh_btn = gtk4::Button::builder()
         .icon_name("view-refresh-symbolic")
-        .tooltip_text("Refresh Tailscale status")
+        .tooltip_text("Refresh Tailscale status (Ctrl+R)")
         .build();
     {
         let ctrl_c = ctrl.clone();
@@ -131,20 +155,9 @@ pub fn build_main_window(
             ctrl_c.trigger_refresh();
         });
     }
-    header.pack_end(&refresh_btn);
+    content_header.pack_end(&refresh_btn);
 
-    // Menu button (Admin Console, Quit)
-    let menu = gio::Menu::new();
-    menu.append(Some("Open Admin Console"), Some("app.admin-console"));
-    menu.append(Some("Quit Tailscale GUI"), Some("app.quit"));
-    let menu_btn = gtk4::MenuButton::builder()
-        .icon_name("open-menu-symbolic")
-        .menu_model(&menu)
-        .tooltip_text("Menu")
-        .build();
-    header.pack_end(&menu_btn);
-
-    // Register app actions
+    // Register app actions & keyboard shortcuts
     {
         let action_admin = gio::SimpleAction::new("admin-console", None);
         action_admin.connect_activate(|_, _| {
@@ -152,12 +165,36 @@ pub fn build_main_window(
         });
         app.add_action(&action_admin);
 
+        let ctrl_r = ctrl.clone();
+        let action_refresh = gio::SimpleAction::new("refresh", None);
+        action_refresh.connect_activate(move |_, _| {
+            ctrl_r.trigger_refresh();
+        });
+        app.add_action(&action_refresh);
+        app.set_accels_for_action("app.refresh", &["<Primary>r"]);
+
+        let win_shortcuts = window.clone();
+        let action_shortcuts = gio::SimpleAction::new("shortcuts", None);
+        action_shortcuts.connect_activate(move |_, _| {
+            show_shortcuts_dialog(&win_shortcuts);
+        });
+        app.add_action(&action_shortcuts);
+        app.set_accels_for_action("app.shortcuts", &["<Primary>question"]);
+
+        let win_about = window.clone();
+        let action_about = gio::SimpleAction::new("about", None);
+        action_about.connect_activate(move |_, _| {
+            show_about_dialog(&win_about);
+        });
+        app.add_action(&action_about);
+
         let app_c = app.clone();
         let action_quit = gio::SimpleAction::new("quit", None);
         action_quit.connect_activate(move |_, _| {
             app_c.quit();
         });
         app.add_action(&action_quit);
+        app.set_accels_for_action("app.quit", &["<Primary>q"]);
     }
 
     // Banner for operator errors / daemon unreachable / health warnings / demo mode
@@ -183,12 +220,6 @@ pub fn build_main_window(
         });
     }
 
-    // Bottom switcher bar for narrow windows
-    let switcher_bar = adw::ViewSwitcherBar::builder()
-        .stack(&view_stack)
-        .reveal(false)
-        .build();
-
     let content_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     content_box.append(&banner);
     content_box.append(&view_stack);
@@ -197,12 +228,41 @@ pub fn build_main_window(
     let toast_overlay = adw::ToastOverlay::new();
     toast_overlay.set_child(Some(&content_box));
 
-    let toolbar_view = adw::ToolbarView::new();
-    toolbar_view.add_top_bar(&header);
-    toolbar_view.set_content(Some(&toast_overlay));
-    toolbar_view.add_bottom_bar(&switcher_bar);
+    let content_toolbar = adw::ToolbarView::new();
+    content_toolbar.add_top_bar(&content_header);
+    content_toolbar.set_content(Some(&toast_overlay));
 
-    window.set_content(Some(&toolbar_view));
+    let content_page = adw::NavigationPage::builder()
+        .title("Tailscale")
+        .child(&content_toolbar)
+        .build();
+
+    let split_view = adw::NavigationSplitView::builder()
+        .sidebar(&sidebar_page)
+        .content(&content_page)
+        .min_sidebar_width(210.0)
+        .max_sidebar_width(260.0)
+        .show_content(true)
+        .build();
+
+    // When a sidebar item is activated on a collapsed narrow window, reveal content
+    {
+        let split_c = split_view.clone();
+        sidebar_switcher.connect_activated(move |_| {
+            split_c.set_show_content(true);
+        });
+    }
+
+    // Collapse split view automatically on narrow windows (< 620sp)
+    let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        620.0,
+        adw::LengthUnit::Sp,
+    ));
+    breakpoint.add_setter(&split_view, "collapsed", Some(&true.to_value()));
+    window.add_breakpoint(breakpoint);
+
+    window.set_content(Some(&split_view));
 
     // Wire connect switch with guard to prevent feedback loops
     let syncing_connect = Rc::new(Cell::new(false));
@@ -223,6 +283,7 @@ pub fn build_main_window(
         let win_c = window.clone();
         let app_c = app.clone();
         let view_stack_c = view_stack.clone();
+        let split_view_c = split_view.clone();
         let toast_overlay_c = toast_overlay.clone();
         let connect_switch_c = connect_switch.clone();
         let status_pill_c = status_pill.clone();
@@ -262,6 +323,7 @@ pub fn build_main_window(
                     UiEvent::ShowWindow(page_opt) => {
                         if let Some(page_name) = page_opt {
                             view_stack_c.set_visible_child_name(&page_name);
+                            split_view_c.set_show_content(true);
                         }
                         win_c.present();
                     }
@@ -278,6 +340,31 @@ pub fn build_main_window(
     }
 
     window
+}
+
+fn show_shortcuts_dialog(parent: &adw::ApplicationWindow) {
+    let dialog = adw::ShortcutsDialog::new();
+
+    let general = adw::ShortcutsSection::new(Some("General"));
+    general.add(adw::ShortcutsItem::new("Refresh Tailscale Status", "<Primary>r"));
+    general.add(adw::ShortcutsItem::new("Keyboard Shortcuts", "<Primary>question"));
+    general.add(adw::ShortcutsItem::new("Quit Tailscale GUI", "<Primary>q"));
+    dialog.add(general);
+
+    dialog.present(Some(parent));
+}
+
+fn show_about_dialog(parent: &adw::ApplicationWindow) {
+    let about = adw::AboutDialog::builder()
+        .application_name("Tailscale GUI")
+        .application_icon("io.github.cbr9.TailscaleGui")
+        .version(env!("CARGO_PKG_VERSION"))
+        .website("https://github.com/cbr9/tailscale-gui")
+        .issue_url("https://github.com/cbr9/tailscale-gui/issues")
+        .license_type(gtk4::License::MitX11)
+        .comments("Native Linux GTK4 + Libadwaita GUI and system tray for Tailscale with Mullvad exit nodes and Taildrop.")
+        .build();
+    about.present(Some(parent));
 }
 
 fn update_header_and_banner(

@@ -112,7 +112,7 @@ impl PreferencesPage {
         // 3. Desktop & System Tray Preferences
         let cfg = ctrl.current_config();
         let app_group = adw::PreferencesGroup::builder()
-            .title("Desktop & System Tray")
+            .title("Desktop &amp; System Tray")
             .build();
 
         let start_on_login_row = adw::SwitchRow::builder()
@@ -228,7 +228,7 @@ impl PreferencesPage {
 
         // 5. Operator Setup & About
         let diag_group = adw::PreferencesGroup::builder()
-            .title("Linux Operator & Daemon Info")
+            .title("Linux Operator &amp; Daemon Info")
             .build();
 
         let operator_row = adw::ActionRow::builder()

@@ -37,7 +37,7 @@ impl ServePage {
         page.add(&serve_group);
 
         let empty_group = adw::PreferencesGroup::builder()
-            .title("Serve & Funnel")
+            .title("Serve &amp; Funnel")
             .description("Share local web apps, files, or TCP ports privately on your tailnet or publicly with Funnel")
             .build();
 

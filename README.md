@@ -1,18 +1,31 @@
 # Tailscale GUI for Linux (Rust + GTK4 + Libadwaita)
 
-A native Linux desktop GUI and system tray client for **Tailscale** built with **Rust**, **GTK4**, **Libadwaita**, and **StatusNotifierItem (`ksni`)**, aiming for full feature parity with the official macOS and Windows Tailscale apps.
+A Wayland-native Linux desktop GUI and system tray client for **Tailscale** built with **Rust**, **GTK4**, **Libadwaita**, and **StatusNotifierItem (`ksni`)**, aiming for full feature parity with the official macOS and Windows Tailscale apps.
 
 Talks directly to `tailscaled`'s LocalAPI over `/run/tailscale/tailscaled.sock` with real-time `watch-ipn-bus` updates — no CLI scraping required.
 
+## Screenshots
+
+*Captured from `tailscale-gui --demo` (no `tailscaled` required to try the UI).*
+
+| Devices (LAN / Direct / DERP badges & SSH) | Exit Nodes & Mullvad VPN |
+| :---: | :---: |
+| ![Devices](docs/screenshots/devices.png) | ![Exit Nodes](docs/screenshots/exit-nodes.png) |
+
+| Taildrop (Send & Receive Files) | Serve & Funnel |
+| :---: | :---: |
+| ![Taildrop](docs/screenshots/taildrop.png) | ![Serve & Funnel](docs/screenshots/serve-funnel.png) |
+
 ## Features
 
-- **Native Linux System Tray (`StatusNotifierItem` / D-Bus Menu)**
-  - Works on GNOME (with AppIndicator extension), KDE Plasma, Waybar, Hyprland, Sway, XFCE, and Cinnamon.
+- **Wayland-Native GTK4/Libadwaita UI & System Tray (`StatusNotifierItem` / D-Bus Menu)**
+  - Native Wayland rendering with Libadwaita adaptive layout; system tray works on GNOME (with AppIndicator extension), KDE Plasma, Waybar, Hyprland, Sway, XFCE, and Cinnamon.
   - State-aware HiDPI dot-grid tray icons (Connected, Active Exit Node, Disconnected, Warning/Needs Login).
-  - Nested submenus mirroring macOS & Windows: Connect/Disconnect, This Device (copy IP), Network Devices (My & Shared), Exit Nodes (None, Suggested, LAN Access, Run as Exit Node, Personal, **Mullvad VPN → Country → City**), Taildrop shortcut, Accounts switcher, Quick Preferences, Admin Console, and Quit.
+  - Nested submenus mirroring macOS & Windows: Connect/Disconnect, This Device (copy IP), Network Devices (My & Shared), Exit Nodes (None, Reconnect Last, Suggested, LAN Access, Run as Exit Node, **Favorite Exit Nodes**, and **All Exit Nodes…** opening the searchable picker), Taildrop one-click Save / Save All, Accounts switcher, Quick Preferences, Admin Console, and Quit.
   - Closing the window hides cleanly to the tray; `--minimized` starts directly in the tray.
-- **Mullvad VPN Exit Nodes**
-  - Automatic detection of Mullvad exit nodes grouped by **Country (with flags) → City → Servers**.
+- **Mullvad VPN & Favorite Exit Nodes**
+  - Star any tailnet or Mullvad exit node to pin it to the top of the Exit Nodes tab and the system tray menu.
+  - Automatic detection of Mullvad exit nodes (shown only when your tailnet has the Mullvad add-on) grouped by **Country (with flags) → City → Servers**.
   - Instant search/filter by country, city, or server hostname.
   - One-click **Best Available** per country or city, plus Tailscale's **Use Suggested Exit Node** API.
   - Full support for **Allow Local Network Access** and **Run as Exit Node** (`0.0.0.0/0` & `::/0`).

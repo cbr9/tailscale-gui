@@ -72,7 +72,7 @@ impl DevicesPage {
         page.add(&my_group);
 
         let other_group = adw::PreferencesGroup::builder()
-            .title("Shared & Other Devices")
+            .title("Shared &amp; Other Devices")
             .build();
         page.add(&other_group);
 

@@ -15,6 +15,7 @@ pub enum UiEvent {
     StateUpdated(Box<AppState>),
     TransferUpdated(TransferProgress),
     QueueFilesToSend(Vec<PathBuf>),
+    Busy(bool),
     Toast { message: String, is_error: bool },
     ShowWindow(Option<String>),
     Quit,
@@ -25,6 +26,7 @@ pub struct AppController {
     rt: Handle,
     backend: Backend,
     state: Arc<RwLock<AppState>>,
+    has_loaded: Arc<std::sync::atomic::AtomicBool>,
     config: Arc<RwLock<AppConfig>>,
     ui_tx: async_channel::Sender<UiEvent>,
     tray_handle: Arc<Mutex<Option<ksni::Handle<TailscaleTray>>>>,
@@ -42,11 +44,20 @@ impl AppController {
             rt,
             backend,
             state: Arc::new(RwLock::new(AppState::default())),
+            has_loaded: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             config: Arc::new(RwLock::new(config)),
             ui_tx,
             tray_handle: Arc::new(Mutex::new(None)),
             seen_waiting_files: Arc::new(Mutex::new(HashSet::new())),
         }
+    }
+
+    pub fn runtime_handle(&self) -> &Handle {
+        &self.rt
+    }
+
+    pub fn set_busy(&self, busy: bool) {
+        let _ = self.ui_tx.try_send(UiEvent::Busy(busy));
     }
 
     pub fn set_tray_handle(&self, handle: ksni::Handle<TailscaleTray>) {
@@ -169,18 +180,38 @@ impl AppController {
     pub fn trigger_refresh(&self) {
         let ctrl = self.clone();
         self.rt.spawn(async move {
+            ctrl.set_busy(true);
             ctrl.refresh_now().await;
+            ctrl.set_busy(false);
         });
     }
 
     pub async fn refresh_now(&self) {
         let new_state = self.backend.fetch_state().await;
 
+        // Remember active exit node name/id whenever one is active
+        if let Some(ref active_exit) = new_state.active_exit_node {
+            let mut cfg = self.current_config();
+            if cfg.last_exit_node_id != active_exit.id
+                || cfg.last_exit_node_name != active_exit.name
+            {
+                cfg.last_exit_node_id = active_exit.id.clone();
+                cfg.last_exit_node_name = active_exit.name.clone();
+                let _ = cfg.save();
+                if let Ok(mut guard) = self.config.write() {
+                    *guard = cfg;
+                }
+            }
+        }
+
         // Detect newly arrived Taildrop files for notifications or auto-accept
         let newly_arrived: Vec<WaitingFile> = {
             let mut seen = self.seen_waiting_files.lock().unwrap();
-            let current_names: HashSet<String> =
-                new_state.waiting_files.iter().map(|f| f.name.clone()).collect();
+            let current_names: HashSet<String> = new_state
+                .waiting_files
+                .iter()
+                .map(|f| f.name.clone())
+                .collect();
             let arrived: Vec<WaitingFile> = new_state
                 .waiting_files
                 .iter()
@@ -191,21 +222,36 @@ impl AppController {
             arrived
         };
 
+        // Skip redundant UI/tray rebuilds when nothing visible changed
+        let already_loaded = self
+            .has_loaded
+            .swap(true, std::sync::atomic::Ordering::SeqCst);
+        let unchanged = if already_loaded {
+            self.state
+                .read()
+                .map(|prev| prev.content_eq(&new_state))
+                .unwrap_or(false)
+        } else {
+            false
+        };
+
         if let Ok(mut guard) = self.state.write() {
             *guard = new_state.clone();
         }
 
-        let _ = self
-            .ui_tx
-            .send(UiEvent::StateUpdated(Box::new(new_state.clone())))
-            .await;
+        if !unchanged {
+            let _ = self
+                .ui_tx
+                .send(UiEvent::StateUpdated(Box::new(new_state.clone())))
+                .await;
 
-        if let Ok(guard) = self.tray_handle.lock() {
-            if let Some(handle) = guard.as_ref() {
-                let state_for_tray = new_state.clone();
-                handle.update(move |tray| {
-                    tray.update_state(state_for_tray);
-                });
+            if let Ok(guard) = self.tray_handle.lock() {
+                if let Some(handle) = guard.as_ref() {
+                    let state_for_tray = new_state.clone();
+                    handle.update(move |tray| {
+                        tray.update_state(state_for_tray);
+                    });
+                }
             }
         }
 
@@ -247,6 +293,15 @@ impl AppController {
     }
 
     pub fn set_exit_node(&self, node_id: String, label: Option<String>) {
+        if !node_id.is_empty() {
+            let mut cfg = self.current_config();
+            cfg.last_exit_node_id = node_id.clone();
+            cfg.last_exit_node_name = label.clone().unwrap_or_else(|| node_id.clone());
+            let _ = cfg.save();
+            if let Ok(mut guard) = self.config.write() {
+                *guard = cfg;
+            }
+        }
         let msg = if node_id.is_empty() {
             "Exit node disabled".to_string()
         } else {
@@ -259,6 +314,32 @@ impl AppController {
             },
             &msg,
         );
+    }
+
+    pub fn toggle_quick_exit_node(&self) {
+        if self.current_state().active_exit_node.is_some() {
+            self.set_exit_node(String::new(), None);
+            return;
+        }
+        let cfg = self.current_config();
+        if cfg.exit_node_quick_mode == "previous" && !cfg.last_exit_node_id.is_empty() {
+            self.set_exit_node(cfg.last_exit_node_id, Some(cfg.last_exit_node_name));
+        } else {
+            self.suggest_and_use_exit_node();
+        }
+    }
+
+    pub fn run_netcheck(
+        &self,
+        on_result: impl FnOnce(Result<NetCheckReport, String>) + Send + 'static,
+    ) {
+        let ctrl = self.clone();
+        self.rt.spawn(async move {
+            ctrl.set_busy(true);
+            let res = ctrl.backend.netcheck().await.map_err(|e| e.to_string());
+            ctrl.set_busy(false);
+            on_result(res);
+        });
     }
 
     pub fn suggest_and_use_exit_node(&self) {

@@ -158,7 +158,15 @@ impl DevicesPage {
         let main_row = adw::ActionRow::builder()
             .title(&self_node.display_name)
             .subtitle(&subtitle)
+            .activatable(true)
             .build();
+        {
+            let ip = self_node.ipv4.clone();
+            let ctrl = self.ctrl.clone();
+            main_row.connect_activated(move |_| {
+                copy_with_toast(&ctrl, &ip, "Tailscale IPv4");
+            });
+        }
 
         let ip_copy_btn = gtk4::Button::builder()
             .label("Copy IPv4")
@@ -195,7 +203,15 @@ impl DevicesPage {
             let ipv6_row = adw::ActionRow::builder()
                 .title("Tailscale IPv6")
                 .subtitle(&self_node.ipv6)
+                .activatable(true)
                 .build();
+            {
+                let ip6 = self_node.ipv6.clone();
+                let ctrl = self.ctrl.clone();
+                ipv6_row.connect_activated(move |_| {
+                    copy_with_toast(&ctrl, &ip6, "IPv6 address");
+                });
+            }
             let btn = gtk4::Button::builder()
                 .icon_name("edit-copy-symbolic")
                 .valign(gtk4::Align::Center)
@@ -335,12 +351,12 @@ impl DevicesPage {
         }
         row.add_suffix(&copy_btn);
 
-        // Taildrop shortcut for own devices
+        // Taildrop shortcut & direct drag-and-drop target for own devices
         if peer.is_mine {
             let send_btn = gtk4::Button::builder()
                 .icon_name("document-send-symbolic")
                 .valign(gtk4::Align::Center)
-                .tooltip_text("Send file via Taildrop")
+                .tooltip_text("Send file via Taildrop (or drop files directly onto this row)")
                 .build();
             send_btn.add_css_class("flat");
             let ctrl = self.ctrl.clone();
@@ -348,6 +364,30 @@ impl DevicesPage {
                 ctrl.show_window(Some("taildrop"));
             });
             row.add_suffix(&send_btn);
+
+            let drop_target = gtk4::DropTarget::new(
+                gtk4::gdk::FileList::static_type(),
+                gtk4::gdk::DragAction::COPY,
+            );
+            let ctrl_drop = self.ctrl.clone();
+            let peer_id = peer.stable_id.clone();
+            let peer_name = peer.display_name.clone();
+            drop_target.connect_drop(move |_, value, _, _| {
+                let Ok(file_list) = value.get::<gtk4::gdk::FileList>() else {
+                    return false;
+                };
+                let paths: Vec<std::path::PathBuf> = file_list
+                    .files()
+                    .into_iter()
+                    .filter_map(|f| f.path())
+                    .collect();
+                if paths.is_empty() {
+                    return false;
+                }
+                ctrl_drop.send_files(peer_id.clone(), peer_name.clone(), paths);
+                true
+            });
+            row.add_controller(drop_target);
         }
 
         // Open detail & live ping dialog on row click

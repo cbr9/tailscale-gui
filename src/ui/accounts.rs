@@ -1,3 +1,4 @@
+use crate::avatar::load_avatar_image;
 use crate::controller::AppController;
 use crate::desktop;
 use crate::tailscale::types::AppState;
@@ -64,12 +65,25 @@ impl AccountsPage {
             self.profiles_group.remove(&w);
         }
 
-        // Current Account card
+        // Current Account card with AdwAvatar
         if let Some(ref prof) = state.current_profile {
             let row = adw::ActionRow::builder()
                 .title(&prof.display_name)
                 .subtitle(format!("{} • {}", prof.login_name, prof.network_domain))
                 .build();
+
+            let av = adw::Avatar::builder()
+                .size(36)
+                .show_initials(true)
+                .text(&prof.display_name)
+                .build();
+            load_avatar_image(
+                &av,
+                &prof.display_name,
+                prof.profile_pic_url.as_deref(),
+                self.ctrl.runtime_handle(),
+            );
+            row.add_prefix(&av);
 
             let admin_btn = gtk4::Button::builder()
                 .label("Admin Console")
@@ -123,7 +137,7 @@ impl AccountsPage {
             self.current_rows.borrow_mut().push(row.upcast());
         }
 
-        // Profiles list
+        // Profiles list with AdwAvatar
         if state.profiles.is_empty() {
             let empty = adw::ActionRow::builder()
                 .title("No saved profiles")
@@ -137,6 +151,19 @@ impl AccountsPage {
                     .title(&prof.display_name)
                     .subtitle(format!("{} • {}", prof.login_name, prof.network_domain))
                     .build();
+
+                let av = adw::Avatar::builder()
+                    .size(32)
+                    .show_initials(true)
+                    .text(&prof.display_name)
+                    .build();
+                load_avatar_image(
+                    &av,
+                    &prof.display_name,
+                    prof.profile_pic_url.as_deref(),
+                    self.ctrl.runtime_handle(),
+                );
+                row.add_prefix(&av);
 
                 if prof.active {
                     let badge = gtk4::Label::new(Some("Active"));

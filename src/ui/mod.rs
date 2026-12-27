@@ -4,6 +4,7 @@ pub mod exit_nodes;
 pub mod preferences;
 pub mod taildrop;
 
+use crate::avatar::load_avatar_image;
 use crate::controller::{AppController, UiEvent};
 use crate::desktop;
 use crate::tailscale::types::AppState;
@@ -46,8 +47,8 @@ pub fn build_main_window(
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Tailscale")
-        .default_width(920)
-        .default_height(660)
+        .default_width(940)
+        .default_height(680)
         .build();
 
     // Hide to system tray when user closes the window
@@ -110,6 +111,28 @@ pub fn build_main_window(
         .build();
     sidebar_header.pack_start(&connect_switch);
 
+    // Compact Account Switcher with circular AdwAvatar (profile picture + initials fallback)
+    let header_avatar = adw::Avatar::builder()
+        .size(26)
+        .show_initials(true)
+        .text("Tailscale")
+        .build();
+    let acct_popover_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+    acct_popover_box.set_margin_top(6);
+    acct_popover_box.set_margin_bottom(6);
+    acct_popover_box.set_margin_start(6);
+    acct_popover_box.set_margin_end(6);
+    let acct_popover = gtk4::Popover::builder().child(&acct_popover_box).build();
+
+    let acct_btn = gtk4::MenuButton::builder()
+        .child(&header_avatar)
+        .popover(&acct_popover)
+        .tooltip_text("Switch Tailscale account")
+        .build();
+    acct_btn.add_css_class("flat");
+    acct_btn.add_css_class("circular");
+    sidebar_header.pack_end(&acct_btn);
+
     // Menu button (Admin Console, Keyboard Shortcuts, About, Quit)
     let menu = gio::Menu::new();
     menu.append(Some("Open Admin Console"), Some("app.admin-console"));
@@ -137,13 +160,34 @@ pub fn build_main_window(
         .child(&sidebar_toolbar)
         .build();
 
-    // Content header bar
+    // Content header bar with clickable status / active exit node pill + AdwSpinner
     let content_header = adw::HeaderBar::new();
-    let status_pill = gtk4::Label::new(Some("Connecting…"));
-    status_pill.add_css_class("status-pill");
-    status_pill.add_css_class("status-disconnected");
-    status_pill.set_valign(gtk4::Align::Center);
-    content_header.set_title_widget(Some(&status_pill));
+    let status_pill_label = gtk4::Label::new(Some("Connecting…"));
+    let status_pill_btn = gtk4::Button::builder()
+        .child(&status_pill_label)
+        .valign(gtk4::Align::Center)
+        .tooltip_text("Click to manage connection or active exit node")
+        .build();
+    status_pill_btn.add_css_class("flat");
+    status_pill_btn.add_css_class("status-pill");
+    status_pill_btn.add_css_class("status-disconnected");
+    {
+        let ctrl_c = ctrl.clone();
+        let stack_c = view_stack.clone();
+        status_pill_btn.connect_clicked(move |_| {
+            if ctrl_c.current_state().active_exit_node.is_some() {
+                stack_c.set_visible_child_name("exit_nodes");
+            } else {
+                stack_c.set_visible_child_name("devices");
+            }
+        });
+    }
+    content_header.set_title_widget(Some(&status_pill_btn));
+
+    let work_spinner = adw::Spinner::builder()
+        .visible(false)
+        .tooltip_text("Working…")
+        .build();
 
     let refresh_btn = gtk4::Button::builder()
         .icon_name("view-refresh-symbolic")
@@ -156,6 +200,7 @@ pub fn build_main_window(
         });
     }
     content_header.pack_end(&refresh_btn);
+    content_header.pack_end(&work_spinner);
 
     // Register app actions & keyboard shortcuts
     {
@@ -240,8 +285,8 @@ pub fn build_main_window(
     let split_view = adw::NavigationSplitView::builder()
         .sidebar(&sidebar_page)
         .content(&content_page)
-        .min_sidebar_width(210.0)
-        .max_sidebar_width(260.0)
+        .min_sidebar_width(220.0)
+        .max_sidebar_width(270.0)
         .show_content(true)
         .build();
 
@@ -282,11 +327,17 @@ pub fn build_main_window(
     {
         let win_c = window.clone();
         let app_c = app.clone();
+        let ctrl_c = ctrl.clone();
         let view_stack_c = view_stack.clone();
         let split_view_c = split_view.clone();
         let toast_overlay_c = toast_overlay.clone();
         let connect_switch_c = connect_switch.clone();
-        let status_pill_c = status_pill.clone();
+        let status_pill_btn_c = status_pill_btn.clone();
+        let status_pill_label_c = status_pill_label.clone();
+        let work_spinner_c = work_spinner.clone();
+        let header_avatar_c = header_avatar.clone();
+        let acct_popover_c = acct_popover.clone();
+        let acct_popover_box_c = acct_popover_box.clone();
         let banner_c = banner.clone();
         let syncing_c = syncing_connect.clone();
         let p_taildrop_c = p_taildrop.clone();
@@ -298,9 +349,17 @@ pub fn build_main_window(
                         update_header_and_banner(
                             &state,
                             &connect_switch_c,
-                            &status_pill_c,
+                            &status_pill_btn_c,
+                            &status_pill_label_c,
                             &banner_c,
                             &syncing_c,
+                        );
+                        update_account_switcher(
+                            &state,
+                            &ctrl_c,
+                            &header_avatar_c,
+                            &acct_popover_c,
+                            &acct_popover_box_c,
                         );
                         p_taildrop_c.set_badge_number(state.waiting_files.len() as u32);
                         devices_page.update(&state);
@@ -314,6 +373,9 @@ pub fn build_main_window(
                     }
                     UiEvent::QueueFilesToSend(paths) => {
                         taildrop_page.queue_files(paths);
+                    }
+                    UiEvent::Busy(busy) => {
+                        work_spinner_c.set_visible(busy);
                     }
                     UiEvent::Toast { message, is_error } => {
                         let toast = adw::Toast::new(&message);
@@ -340,6 +402,106 @@ pub fn build_main_window(
     }
 
     window
+}
+
+fn update_account_switcher(
+    state: &AppState,
+    ctrl: &AppController,
+    header_avatar: &adw::Avatar,
+    popover: &gtk4::Popover,
+    container: &gtk4::Box,
+) {
+    // Update sidebar header avatar
+    if let Some(ref current) = state.current_profile {
+        load_avatar_image(
+            header_avatar,
+            &current.display_name,
+            current.profile_pic_url.as_deref(),
+            ctrl.runtime_handle(),
+        );
+    } else if let Some(ref self_node) = state.self_node {
+        load_avatar_image(
+            header_avatar,
+            &self_node.user_display_name,
+            None,
+            ctrl.runtime_handle(),
+        );
+    } else {
+        load_avatar_image(header_avatar, "Tailscale", None, ctrl.runtime_handle());
+    }
+
+    // Rebuild compact account switcher popover
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+
+    for prof in &state.profiles {
+        let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        let av = adw::Avatar::builder()
+            .size(28)
+            .show_initials(true)
+            .text(&prof.display_name)
+            .build();
+        load_avatar_image(
+            &av,
+            &prof.display_name,
+            prof.profile_pic_url.as_deref(),
+            ctrl.runtime_handle(),
+        );
+        row_box.append(&av);
+
+        let text_box = gtk4::Box::new(gtk4::Orientation::Vertical, 1);
+        let title = gtk4::Label::builder()
+            .label(&prof.display_name)
+            .halign(gtk4::Align::Start)
+            .build();
+        title.add_css_class("heading");
+        let sub = gtk4::Label::builder()
+            .label(&prof.login_name)
+            .halign(gtk4::Align::Start)
+            .build();
+        sub.add_css_class("dim-caption");
+        text_box.append(&title);
+        text_box.append(&sub);
+        text_box.set_hexpand(true);
+        row_box.append(&text_box);
+
+        if prof.active {
+            let check = gtk4::Image::from_icon_name("emblem-ok-symbolic");
+            row_box.append(&check);
+        }
+
+        let btn = gtk4::Button::builder().child(&row_box).build();
+        btn.add_css_class("flat");
+        let ctrl_c = ctrl.clone();
+        let pop_c = popover.clone();
+        let id = prof.id.clone();
+        let is_active = prof.active;
+        btn.connect_clicked(move |_| {
+            pop_c.popdown();
+            if !is_active {
+                ctrl_c.switch_profile(id.clone());
+            }
+        });
+        container.append(&btn);
+    }
+
+    let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
+    sep.set_margin_top(4);
+    sep.set_margin_bottom(4);
+    container.append(&sep);
+
+    let add_btn = gtk4::Button::builder().label("Add Account…").build();
+    add_btn.add_css_class("flat");
+    {
+        let ctrl_c = ctrl.clone();
+        let pop_c = popover.clone();
+        add_btn.connect_clicked(move |_| {
+            pop_c.popdown();
+            ctrl_c.add_account();
+        });
+    }
+    container.append(&add_btn);
 }
 
 fn show_shortcuts_dialog(parent: &adw::ApplicationWindow) {
@@ -370,7 +532,8 @@ fn show_about_dialog(parent: &adw::ApplicationWindow) {
 fn update_header_and_banner(
     state: &AppState,
     connect_switch: &gtk4::Switch,
-    status_pill: &gtk4::Label,
+    status_pill_btn: &gtk4::Button,
+    status_pill_label: &gtk4::Label,
     banner: &adw::Banner,
     syncing: &Cell<bool>,
 ) {
@@ -386,24 +549,24 @@ fn update_header_and_banner(
         "status-disconnected",
         "status-warning",
     ] {
-        status_pill.remove_css_class(cls);
+        status_pill_btn.remove_css_class(cls);
     }
 
     if !state.daemon_reachable {
-        status_pill.set_text("Daemon Offline");
-        status_pill.add_css_class("status-warning");
+        status_pill_label.set_text("Daemon Offline");
+        status_pill_btn.add_css_class("status-warning");
     } else if state.backend_state == "NeedsLogin" {
-        status_pill.set_text("Needs Login");
-        status_pill.add_css_class("status-warning");
+        status_pill_label.set_text("Needs Login");
+        status_pill_btn.add_css_class("status-warning");
     } else if !state.connected {
-        status_pill.set_text(&state.backend_state);
-        status_pill.add_css_class("status-disconnected");
+        status_pill_label.set_text(&state.backend_state);
+        status_pill_btn.add_css_class("status-disconnected");
     } else if let Some(ref exit) = state.active_exit_node {
-        status_pill.set_text(&format!("Exit: {}", exit.name));
-        status_pill.add_css_class("status-exit-node");
+        status_pill_label.set_text(&format!("Exit: {}", exit.name));
+        status_pill_btn.add_css_class("status-exit-node");
     } else {
-        status_pill.set_text("Connected");
-        status_pill.add_css_class("status-connected");
+        status_pill_label.set_text("Connected");
+        status_pill_btn.add_css_class("status-connected");
     }
 
     // Banner priority: Operator error > Daemon unreachable > NeedsLogin > Health > Demo Mode

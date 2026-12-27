@@ -12,6 +12,7 @@ pub struct ExitNodesPage {
     ctrl: AppController,
     active_group: adw::PreferencesGroup,
     personal_group: adw::PreferencesGroup,
+    mullvad_search_group: adw::PreferencesGroup,
     mullvad_group: adw::PreferencesGroup,
     allow_lan_row: adw::SwitchRow,
     run_as_exit_row: adw::SwitchRow,
@@ -57,10 +58,11 @@ impl ExitNodesPage {
             .build();
         page.add(&personal_group);
 
-        // 4. Mullvad VPN Exit Nodes
+        // 4. Mullvad VPN Exit Nodes (hidden automatically when user doesn't have the add-on)
         let mullvad_search_group = adw::PreferencesGroup::builder()
             .title("Mullvad VPN")
             .description("Route your internet traffic through Mullvad WireGuard exit nodes")
+            .visible(false)
             .build();
 
         let mullvad_search = gtk4::SearchEntry::builder()
@@ -70,7 +72,7 @@ impl ExitNodesPage {
         mullvad_search_group.add(&mullvad_search);
         page.add(&mullvad_search_group);
 
-        let mullvad_group = adw::PreferencesGroup::new();
+        let mullvad_group = adw::PreferencesGroup::builder().visible(false).build();
         page.add(&mullvad_group);
 
         let syncing = Rc::new(Cell::new(false));
@@ -124,6 +126,7 @@ impl ExitNodesPage {
             ctrl,
             active_group,
             personal_group,
+            mullvad_search_group,
             mullvad_group,
             allow_lan_row,
             run_as_exit_row,
@@ -204,6 +207,26 @@ impl ExitNodesPage {
                 .subtitle("Internet traffic is routed directly through your local ISP")
                 .build();
 
+            let cfg = self.ctrl.current_config();
+            if !cfg.last_exit_node_id.is_empty() {
+                let last_name = if cfg.last_exit_node_name.is_empty() {
+                    cfg.last_exit_node_id.clone()
+                } else {
+                    cfg.last_exit_node_name.clone()
+                };
+                let last_btn = gtk4::Button::builder()
+                    .label(format!("Reconnect: {last_name}"))
+                    .valign(gtk4::Align::Center)
+                    .build();
+                last_btn.add_css_class("flat");
+                let ctrl = self.ctrl.clone();
+                let id = cfg.last_exit_node_id.clone();
+                last_btn.connect_clicked(move |_| {
+                    ctrl.set_exit_node(id.clone(), Some(last_name.clone()));
+                });
+                row.add_suffix(&last_btn);
+            }
+
             let suggest_btn = gtk4::Button::builder()
                 .label("Use Suggested")
                 .valign(gtk4::Align::Center)
@@ -281,14 +304,10 @@ impl ExitNodesPage {
         let state = self.last_state.borrow();
         let query = self.mullvad_search.text().to_string().to_lowercase();
 
-        if state.mullvad_groups.is_empty() {
-            let row = adw::ActionRow::builder()
-                .title("No Mullvad exit nodes available")
-                .subtitle("Enable the Mullvad VPN add-on in the Tailscale Admin Console to access Mullvad exit nodes")
-                .sensitive(false)
-                .build();
-            self.mullvad_group.add(&row);
-            self.mullvad_rows.borrow_mut().push(row.upcast());
+        let has_mullvad = !state.mullvad_groups.is_empty();
+        self.mullvad_search_group.set_visible(has_mullvad);
+        self.mullvad_group.set_visible(has_mullvad);
+        if !has_mullvad {
             return;
         }
 

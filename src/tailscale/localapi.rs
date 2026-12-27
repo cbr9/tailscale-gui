@@ -434,6 +434,77 @@ impl LocalApiClient {
         })
     }
 
+    pub async fn netcheck(&self) -> Result<NetCheckReport> {
+        let raw: RawNetCheckReport = self.get_json("/localapi/v0/netcheck").await?;
+        let derp_names: HashMap<i32, String> = self
+            .get_json::<RawDerpMap>("/localapi/v0/derpmap")
+            .await
+            .map(|dm| {
+                dm.regions
+                    .into_iter()
+                    .filter_map(|(k, v)| {
+                        let id = k.parse::<i32>().ok()?;
+                        let name = if !v.region_name.is_empty() {
+                            v.region_name
+                        } else {
+                            v.region_code
+                        };
+                        Some((id, name))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut latencies: Vec<DerpLatency> = raw
+            .region_latency
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, nanos)| {
+                let id = k.parse::<i32>().ok()?;
+                let name = derp_names
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Region {id}"));
+                Some(DerpLatency {
+                    region_id: id,
+                    region_name: name,
+                    latency_ms: (nanos as f64) / 1_000_000.0,
+                })
+            })
+            .collect();
+        latencies.sort_by(|a, b| {
+            a.latency_ms
+                .partial_cmp(&b.latency_ms)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        let preferred_derp_name = derp_names
+            .get(&raw.preferred_derp)
+            .cloned()
+            .unwrap_or_else(|| {
+                if raw.preferred_derp > 0 {
+                    format!("Region {}", raw.preferred_derp)
+                } else {
+                    "None".to_string()
+                }
+            });
+
+        Ok(NetCheckReport {
+            udp: raw.udp,
+            ipv4: raw.ipv4,
+            ipv6: raw.ipv6,
+            global_v4: raw.global_v4.filter(|s| !s.is_empty()),
+            global_v6: raw.global_v6.filter(|s| !s.is_empty()),
+            upnp: raw.upnp,
+            pmp: raw.pmp,
+            pcp: raw.pcp,
+            captive_portal: raw.captive_portal,
+            preferred_derp: raw.preferred_derp,
+            preferred_derp_name,
+            derp_latencies: latencies,
+        })
+    }
+
     /// Send a file via Taildrop (`PUT /localapi/v0/file-put/{stable_id}/{filename}`).
     pub async fn send_file<F>(
         &self,
@@ -819,6 +890,45 @@ struct RawPingResult {
     #[serde(rename = "DERPRegionID")]
     derp_region_id: Option<i32>,
     err: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawNetCheckReport {
+    #[serde(rename = "UDP", default)]
+    udp: bool,
+    #[serde(rename = "IPv4", default)]
+    ipv4: bool,
+    #[serde(rename = "IPv6", default)]
+    ipv6: bool,
+    global_v4: Option<String>,
+    global_v6: Option<String>,
+    #[serde(rename = "UPnP")]
+    upnp: Option<bool>,
+    #[serde(rename = "PMP")]
+    pmp: Option<bool>,
+    #[serde(rename = "PCP")]
+    pcp: Option<bool>,
+    captive_portal: Option<bool>,
+    #[serde(rename = "PreferredDERP", default)]
+    preferred_derp: i32,
+    region_latency: Option<HashMap<String, i64>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawDerpMap {
+    #[serde(default)]
+    regions: HashMap<String, RawDerpRegion>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct RawDerpRegion {
+    #[serde(default)]
+    region_code: String,
+    #[serde(default)]
+    region_name: String,
 }
 
 fn convert_peer(

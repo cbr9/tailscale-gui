@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Complete snapshot of Tailscale daemon state pushed to the GTK4 UI and system tray.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppState {
     pub backend_state: String,
@@ -28,7 +28,17 @@ pub struct AppState {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+impl AppState {
+    /// Returns true if two snapshots have identical visible content (ignoring `updated_at`).
+    pub fn content_eq(&self, other: &Self) -> bool {
+        let mut a = self.clone();
+        let b = other.clone();
+        a.updated_at = b.updated_at;
+        a == b
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PeerInfo {
     pub id: String,
@@ -68,7 +78,7 @@ pub struct PeerInfo {
     pub priority: i32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveExitNode {
     pub id: String,
@@ -81,7 +91,7 @@ pub struct ActiveExitNode {
     pub online: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ExitNodeInfo {
     pub id: String,
@@ -99,7 +109,7 @@ pub struct ExitNodeInfo {
     pub priority: i32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MullvadCityGroup {
     pub city: String,
@@ -112,7 +122,7 @@ pub struct MullvadCityGroup {
     pub nodes: Vec<ExitNodeInfo>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MullvadCountryGroup {
     pub country: String,
@@ -124,7 +134,7 @@ pub struct MullvadCountryGroup {
     pub cities: Vec<MullvadCityGroup>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PrefsInfo {
     pub want_running: bool,
@@ -144,7 +154,7 @@ pub struct PrefsInfo {
     pub logged_out: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PrefsPatch {
     pub want_running: Option<bool>,
@@ -159,7 +169,7 @@ pub struct PrefsPatch {
     pub advertise_routes: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileInfo {
     pub id: String,
@@ -171,14 +181,14 @@ pub struct ProfileInfo {
     pub active: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitingFile {
     pub name: String,
     pub size: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTarget {
     pub id: String,
@@ -189,7 +199,7 @@ pub struct FileTarget {
     pub online: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferProgress {
     pub id: String,
@@ -218,7 +228,7 @@ impl TransferProgress {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PingResult {
     pub ip: String,
@@ -231,11 +241,36 @@ pub struct PingResult {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SuggestedExitNode {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DerpLatency {
+    pub region_id: i32,
+    pub region_name: String,
+    pub latency_ms: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NetCheckReport {
+    pub udp: bool,
+    pub ipv4: bool,
+    pub ipv6: bool,
+    pub global_v4: Option<String>,
+    pub global_v6: Option<String>,
+    pub upnp: Option<bool>,
+    pub pmp: Option<bool>,
+    pub pcp: Option<bool>,
+    pub captive_portal: Option<bool>,
+    pub preferred_derp: i32,
+    pub preferred_derp_name: String,
+    pub derp_latencies: Vec<DerpLatency>,
 }
 
 pub fn format_bytes(bytes: u64) -> String {

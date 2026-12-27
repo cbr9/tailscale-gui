@@ -235,6 +235,25 @@ impl Tray for TailscaleTray {
             .into(),
         );
 
+        let cfg = self.ctrl.current_config();
+        if !has_exit && !cfg.last_exit_node_id.is_empty() {
+            let last_label = if cfg.last_exit_node_name.is_empty() {
+                cfg.last_exit_node_id.clone()
+            } else {
+                cfg.last_exit_node_name.clone()
+            };
+            exit_items.push(
+                StandardItem {
+                    label: format!("Reconnect Last ({last_label})"),
+                    activate: Box::new(|tray: &mut Self| {
+                        tray.ctrl.toggle_quick_exit_node();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+
         exit_items.push(
             StandardItem {
                 label: "Use Suggested Exit Node".into(),

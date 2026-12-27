@@ -13,6 +13,16 @@ pub struct AppConfig {
     pub start_on_login: bool,
     pub notifications: bool,
     pub color_scheme: String, // "system", "dark", "light"
+    #[serde(default)]
+    pub last_exit_node_id: String,
+    #[serde(default)]
+    pub last_exit_node_name: String,
+    #[serde(default = "default_exit_mode")]
+    pub exit_node_quick_mode: String, // "previous" or "recommended"
+}
+
+fn default_exit_mode() -> String {
+    "previous".to_string()
 }
 
 impl Default for AppConfig {
@@ -30,6 +40,9 @@ impl Default for AppConfig {
             start_on_login: false,
             notifications: true,
             color_scheme: "system".to_string(),
+            last_exit_node_id: String::new(),
+            last_exit_node_name: String::new(),
+            exit_node_quick_mode: default_exit_mode(),
         }
     }
 }
@@ -133,6 +146,9 @@ mod tests {
             start_on_login: false,
             notifications: true,
             color_scheme: "dark".into(),
+            last_exit_node_id: "mv-de-fra-1".into(),
+            last_exit_node_name: "Frankfurt, Germany".into(),
+            exit_node_quick_mode: "previous".into(),
         };
         cfg.save_to(&file).unwrap();
         let loaded = AppConfig::load_from(&file);

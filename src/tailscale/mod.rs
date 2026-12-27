@@ -94,6 +94,13 @@ impl Backend {
         }
     }
 
+    pub async fn netcheck(&self) -> Result<NetCheckReport> {
+        match self {
+            Self::Live(c) => c.netcheck().await,
+            Self::Mock(m) => m.netcheck().await,
+        }
+    }
+
     pub async fn send_file<F>(
         &self,
         peer_id: &str,

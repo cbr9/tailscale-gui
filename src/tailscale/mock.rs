@@ -332,6 +332,45 @@ impl MockBackend {
         })
     }
 
+    pub async fn netcheck(&self) -> Result<NetCheckReport> {
+        tokio::time::sleep(std::time::Duration::from_millis(220)).await;
+        Ok(NetCheckReport {
+            udp: true,
+            ipv4: true,
+            ipv6: true,
+            global_v4: Some("203.0.113.42:41641".into()),
+            global_v6: Some("[2001:db8::42]:41641".into()),
+            upnp: Some(true),
+            pmp: Some(false),
+            pcp: Some(false),
+            captive_portal: Some(false),
+            preferred_derp: 7,
+            preferred_derp_name: "Frankfurt".into(),
+            derp_latencies: vec![
+                DerpLatency {
+                    region_id: 7,
+                    region_name: "Frankfurt".into(),
+                    latency_ms: 11.4,
+                },
+                DerpLatency {
+                    region_id: 4,
+                    region_name: "London".into(),
+                    latency_ms: 21.8,
+                },
+                DerpLatency {
+                    region_id: 12,
+                    region_name: "Amsterdam".into(),
+                    latency_ms: 18.2,
+                },
+                DerpLatency {
+                    region_id: 1,
+                    region_name: "New York City".into(),
+                    latency_ms: 88.6,
+                },
+            ],
+        })
+    }
+
     pub async fn send_file<F>(
         &self,
         _peer_id: &str,

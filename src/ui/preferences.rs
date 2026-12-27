@@ -1,6 +1,7 @@
 use crate::controller::AppController;
 use crate::desktop;
-use crate::tailscale::types::{AppState, PrefsPatch};
+use crate::tailscale::types::{AppState, NetCheckReport, PrefsPatch};
+use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -20,6 +21,7 @@ pub struct PreferencesPage {
     start_minimized_row: adw::SwitchRow,
     notifications_row: adw::SwitchRow,
     theme_combo: adw::ComboRow,
+    exit_mode_combo: adw::ComboRow,
     routes_group: adw::PreferencesGroup,
     route_rows: Rc<RefCell<Vec<gtk4::Widget>>>,
     current_routes: Rc<RefCell<Vec<String>>>,
@@ -146,9 +148,85 @@ impl PreferencesPage {
             })
             .build();
         app_group.add(&theme_combo);
+
+        let exit_mode_model =
+            gtk4::StringList::new(&["Previous exit node", "Recommended exit node"]);
+        let exit_mode_combo = adw::ComboRow::builder()
+            .title("Quick Exit Node Reconnect")
+            .subtitle("How an exit node is chosen when re-enabling from the system tray")
+            .model(&exit_mode_model)
+            .selected(if cfg.exit_node_quick_mode == "recommended" {
+                1
+            } else {
+                0
+            })
+            .build();
+        app_group.add(&exit_mode_combo);
         page.add(&app_group);
 
-        // 4. Operator Setup & About
+        // 4. Built-in Network Check (NetCheck Diagnostics)
+        let netcheck_group = adw::PreferencesGroup::builder()
+            .title("Network Check")
+            .description("Inspect NAT traversal, UDP/IPv6 reachability, captive portals, and DERP relay latencies")
+            .build();
+
+        let run_netcheck_btn = gtk4::Button::builder()
+            .label("Run Check")
+            .valign(gtk4::Align::Center)
+            .build();
+        run_netcheck_btn.add_css_class("flat");
+        netcheck_group.set_header_suffix(Some(&run_netcheck_btn));
+
+        let netcheck_summary_row = adw::ActionRow::builder()
+            .title("Status")
+            .subtitle("Click Run Check to test connectivity and DERP latencies")
+            .build();
+        netcheck_group.add(&netcheck_summary_row);
+
+        let netcheck_results_rows: Rc<RefCell<Vec<gtk4::Widget>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        {
+            let ctrl_c = ctrl.clone();
+            let group_c = netcheck_group.clone();
+            let summary_c = netcheck_summary_row.clone();
+            let rows_c = netcheck_results_rows.clone();
+            run_netcheck_btn.connect_clicked(move |btn| {
+                btn.set_sensitive(false);
+                summary_c.set_subtitle("Running network check…");
+                let (tx, rx) = async_channel::bounded(1);
+                ctrl_c.run_netcheck(move |res| {
+                    let _ = tx.try_send(res);
+                });
+                let btn_inner = btn.clone();
+                let group_inner = group_c.clone();
+                let summary_inner = summary_c.clone();
+                let rows_inner = rows_c.clone();
+                glib::spawn_future_local(async move {
+                    if let Ok(res) = rx.recv().await {
+                        for w in rows_inner.borrow_mut().drain(..) {
+                            group_inner.remove(&w);
+                        }
+                        match res {
+                            Ok(report) => {
+                                render_netcheck_report(
+                                    &group_inner,
+                                    &summary_inner,
+                                    &rows_inner,
+                                    &report,
+                                );
+                            }
+                            Err(err) => {
+                                summary_inner.set_subtitle(&format!("NetCheck failed: {err}"));
+                            }
+                        }
+                    }
+                    btn_inner.set_sensitive(true);
+                });
+            });
+        }
+        page.add(&netcheck_group);
+
+        // 5. Operator Setup & About
         let diag_group = adw::PreferencesGroup::builder()
             .title("Linux Operator & Daemon Info")
             .build();
@@ -347,6 +425,23 @@ impl PreferencesPage {
             });
         }
 
+        {
+            let ctrl_c = ctrl.clone();
+            let s = syncing.clone();
+            exit_mode_combo.connect_selected_notify(move |combo| {
+                if s.get() {
+                    return;
+                }
+                let mut next = ctrl_c.current_config();
+                next.exit_node_quick_mode = if combo.selected() == 1 {
+                    "recommended".to_string()
+                } else {
+                    "previous".to_string()
+                };
+                ctrl_c.update_config(next);
+            });
+        }
+
         Self {
             root: page.upcast(),
             ctrl,
@@ -359,6 +454,7 @@ impl PreferencesPage {
             start_minimized_row,
             notifications_row,
             theme_combo,
+            exit_mode_combo,
             routes_group,
             route_rows: Rc::new(RefCell::new(Vec::new())),
             current_routes,
@@ -387,6 +483,12 @@ impl PreferencesPage {
             "dark" => 2,
             _ => 0,
         });
+        self.exit_mode_combo
+            .set_selected(if cfg.exit_node_quick_mode == "recommended" {
+                1
+            } else {
+                0
+            });
         self.syncing.set(false);
 
         let op_text = if state.prefs.operator_user.is_empty() {
@@ -457,5 +559,87 @@ pub fn apply_color_scheme(scheme: &str) {
         "light" => style.set_color_scheme(adw::ColorScheme::ForceLight),
         "dark" => style.set_color_scheme(adw::ColorScheme::ForceDark),
         _ => style.set_color_scheme(adw::ColorScheme::Default),
+    }
+}
+
+fn render_netcheck_report(
+    group: &adw::PreferencesGroup,
+    summary_row: &adw::ActionRow,
+    rows: &Rc<RefCell<Vec<gtk4::Widget>>>,
+    report: &NetCheckReport,
+) {
+    summary_row.set_subtitle(&format!(
+        "UDP: {} • Preferred DERP: {}",
+        if report.udp { "Available" } else { "Blocked" },
+        report.preferred_derp_name
+    ));
+
+    let add_kv = |title: &str, subtitle: String| {
+        let row = adw::ActionRow::builder()
+            .title(title)
+            .subtitle(subtitle)
+            .build();
+        group.add(&row);
+        rows.borrow_mut().push(row.upcast());
+    };
+
+    add_kv(
+        "IPv4",
+        if report.ipv4 {
+            report
+                .global_v4
+                .clone()
+                .unwrap_or_else(|| "Available".to_string())
+        } else {
+            "Unavailable".to_string()
+        },
+    );
+    add_kv(
+        "IPv6",
+        if report.ipv6 {
+            report
+                .global_v6
+                .clone()
+                .unwrap_or_else(|| "Available".to_string())
+        } else {
+            "Unavailable".to_string()
+        },
+    );
+
+    let yes_no = |v: Option<bool>| match v {
+        Some(true) => "Yes",
+        Some(false) => "No",
+        None => "Unknown",
+    };
+    add_kv(
+        "Port Mapping",
+        format!(
+            "UPnP: {} • NAT-PMP: {} • PCP: {}",
+            yes_no(report.upnp),
+            yes_no(report.pmp),
+            yes_no(report.pcp)
+        ),
+    );
+    if let Some(cp) = report.captive_portal {
+        add_kv(
+            "Captive Portal",
+            if cp { "Detected" } else { "None" }.to_string(),
+        );
+    }
+
+    if !report.derp_latencies.is_empty() {
+        let exp = adw::ExpanderRow::builder()
+            .title("DERP Latencies")
+            .subtitle(format!("{} regions measured", report.derp_latencies.len()))
+            .build();
+        for d in report.derp_latencies.iter().take(15) {
+            let r = adw::ActionRow::builder()
+                .title(&d.region_name)
+                .subtitle(format!("Region {} • {:.1} ms", d.region_id, d.latency_ms))
+                .build();
+            exp.add_row(&r);
+        }
+        group.add(&exp);
+        rows.borrow_mut().push(exp.upcast());
     }
 }

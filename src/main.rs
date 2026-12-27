@@ -1,3 +1,4 @@
+mod avatar;
 mod config;
 mod controller;
 mod desktop;

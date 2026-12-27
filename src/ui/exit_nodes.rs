@@ -204,6 +204,9 @@ impl ExitNodesPage {
             })
             .build();
         btn.add_css_class("flat");
+        if is_fav {
+            btn.add_css_class("star-active");
+        }
         let ctrl = self.ctrl.clone();
         btn.connect_clicked(move |_| {
             ctrl.toggle_favorite_exit_node(id.clone(), label.clone());

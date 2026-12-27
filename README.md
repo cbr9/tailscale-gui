@@ -6,15 +6,15 @@ Talks directly to `tailscaled`'s LocalAPI over `/run/tailscale/tailscaled.sock` 
 
 ## Screenshots
 
-*Captured from `tailscale-gui --demo` (no `tailscaled` required to try the UI).*
+*Captured from `tailscale-gui --demo` in both Dark and Light Libadwaita themes (automatically adapts to your GitHub theme).*
 
 | Devices (LAN / Direct / DERP badges & SSH) | Exit Nodes & Mullvad VPN |
 | :---: | :---: |
-| ![Devices](docs/screenshots/devices.png) | ![Exit Nodes](docs/screenshots/exit-nodes.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/devices-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/devices.png"><img alt="Devices" src="docs/screenshots/devices-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/exit-nodes-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/exit-nodes.png"><img alt="Exit Nodes" src="docs/screenshots/exit-nodes-dark.png"></picture> |
 
 | Taildrop (Send & Receive Files) | Serve & Funnel |
 | :---: | :---: |
-| ![Taildrop](docs/screenshots/taildrop.png) | ![Serve & Funnel](docs/screenshots/serve-funnel.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/taildrop-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/taildrop.png"><img alt="Taildrop" src="docs/screenshots/taildrop-dark.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/serve-funnel-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/serve-funnel.png"><img alt="Serve & Funnel" src="docs/screenshots/serve-funnel-dark.png"></picture> |
 
 ## Features
 

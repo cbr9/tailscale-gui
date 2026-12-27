@@ -141,15 +141,10 @@ impl DevicesPage {
 
         // Primary device row
         let subtitle = format!(
-            "{} • {} • Tailnet: {}",
+            "{} • {}",
             self_node.os,
-            if self_node.ipv4.is_empty() {
-                "No IP"
-            } else {
-                &self_node.ipv4
-            },
             if state.tailnet_name.is_empty() {
-                "-"
+                "Tailnet"
             } else {
                 &state.tailnet_name
             }
@@ -160,6 +155,12 @@ impl DevicesPage {
             .subtitle(&subtitle)
             .activatable(true)
             .build();
+        let host_icon = gtk4::Image::builder()
+            .icon_name("computer-symbolic")
+            .pixel_size(20)
+            .valign(gtk4::Align::Center)
+            .build();
+        main_row.add_prefix(&host_icon);
         {
             let ip = self_node.ipv4.clone();
             let ctrl = self.ctrl.clone();
@@ -168,25 +169,37 @@ impl DevicesPage {
             });
         }
 
-        let ip_copy_btn = gtk4::Button::builder()
-            .label("Copy IPv4")
-            .valign(gtk4::Align::Center)
-            .build();
-        ip_copy_btn.add_css_class("flat");
-        {
+        if !self_node.ipv4.is_empty() {
+            let chip_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+            chip_box.append(&gtk4::Label::new(Some(&self_node.ipv4)));
+            chip_box.append(
+                &gtk4::Image::builder()
+                    .icon_name("edit-copy-symbolic")
+                    .pixel_size(13)
+                    .opacity(0.7)
+                    .build(),
+            );
+            let ip_copy_btn = gtk4::Button::builder()
+                .child(&chip_box)
+                .valign(gtk4::Align::Center)
+                .tooltip_text("Copy Tailscale IPv4 address")
+                .build();
+            ip_copy_btn.add_css_class("flat");
+            ip_copy_btn.add_css_class("mono-chip");
             let ip = self_node.ipv4.clone();
             let ctrl = self.ctrl.clone();
             ip_copy_btn.connect_clicked(move |_| {
                 copy_with_toast(&ctrl, &ip, "Tailscale IPv4");
             });
+            main_row.add_suffix(&ip_copy_btn);
         }
-        main_row.add_suffix(&ip_copy_btn);
 
         if !self_node.dns_name.is_empty() {
             let dns = self_node.dns_name.trim_end_matches('.').to_string();
             let dns_btn = gtk4::Button::builder()
-                .label("Copy MagicDNS")
+                .label("MagicDNS")
                 .valign(gtk4::Align::Center)
+                .tooltip_text(format!("Copy {dns}"))
                 .build();
             dns_btn.add_css_class("flat");
             let ctrl = self.ctrl.clone();
@@ -343,11 +356,14 @@ impl DevicesPage {
                 &peer.connection_path
             };
             let badge = gtk4::Label::new(Some(label_text));
-            badge.add_css_class(if peer.is_direct_lan {
-                "badge-mullvad"
+            let css_class = if peer.is_direct_lan {
+                "badge-lan"
+            } else if peer.connection_path.starts_with("DERP") {
+                "badge-derp"
             } else {
-                "badge-pill"
-            });
+                "badge-direct"
+            };
+            badge.add_css_class(css_class);
             badge.set_valign(gtk4::Align::Center);
             badge.set_tooltip_text(Some(if peer.is_direct_lan {
                 "Direct LAN connection"

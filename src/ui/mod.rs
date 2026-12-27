@@ -114,37 +114,11 @@ pub fn build_main_window(
         .build();
 
     let sidebar_header = adw::HeaderBar::new();
-    let connect_switch = gtk4::Switch::builder()
-        .valign(gtk4::Align::Center)
-        .tooltip_text("Connect or disconnect Tailscale")
-        .build();
-    sidebar_header.pack_start(&connect_switch);
 
-    // Compact Account Switcher with circular AdwAvatar (profile picture + initials fallback)
-    let header_avatar = adw::Avatar::builder()
-        .size(26)
-        .show_initials(true)
-        .text("Tailscale")
-        .build();
-    let acct_popover_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-    acct_popover_box.set_margin_top(6);
-    acct_popover_box.set_margin_bottom(6);
-    acct_popover_box.set_margin_start(6);
-    acct_popover_box.set_margin_end(6);
-    let acct_popover = gtk4::Popover::builder().child(&acct_popover_box).build();
-
-    let acct_btn = gtk4::MenuButton::builder()
-        .child(&header_avatar)
-        .popover(&acct_popover)
-        .tooltip_text("Switch Tailscale account")
-        .build();
-    acct_btn.add_css_class("flat");
-    acct_btn.add_css_class("circular");
-    sidebar_header.pack_end(&acct_btn);
-
-    // Menu button (Admin Console, Keyboard Shortcuts, About, Quit)
+    // Primary menu button (Admin Console, Toggle Dark Mode, Shortcuts, About, Quit)
     let menu = gio::Menu::new();
     menu.append(Some("Open Admin Console"), Some("app.admin-console"));
+    menu.append(Some("Toggle Dark Mode"), Some("app.toggle-theme"));
     let help_section = gio::Menu::new();
     help_section.append(Some("Keyboard Shortcuts"), Some("app.shortcuts"));
     help_section.append(Some("About Tailscale GUI"), Some("app.about"));
@@ -160,17 +134,86 @@ pub fn build_main_window(
         .build();
     sidebar_header.pack_end(&menu_btn);
 
+    // Pinned Account Switcher footer at the bottom of the sidebar
+    let header_avatar = adw::Avatar::builder()
+        .size(30)
+        .show_initials(true)
+        .text("Tailscale")
+        .build();
+    let acct_name_label = gtk4::Label::builder()
+        .label("Tailscale")
+        .halign(gtk4::Align::Start)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["sidebar-account-name"])
+        .build();
+    let acct_sub_label = gtk4::Label::builder()
+        .label("Not signed in")
+        .halign(gtk4::Align::Start)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["sidebar-account-sub"])
+        .build();
+    let acct_text_box = gtk4::Box::new(gtk4::Orientation::Vertical, 1);
+    acct_text_box.set_hexpand(true);
+    acct_text_box.set_valign(gtk4::Align::Center);
+    acct_text_box.append(&acct_name_label);
+    acct_text_box.append(&acct_sub_label);
+
+    let acct_chevron = gtk4::Image::builder()
+        .icon_name("pan-up-symbolic")
+        .valign(gtk4::Align::Center)
+        .opacity(0.6)
+        .build();
+
+    let acct_btn_content = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+    acct_btn_content.append(&header_avatar);
+    acct_btn_content.append(&acct_text_box);
+    acct_btn_content.append(&acct_chevron);
+
+    let acct_popover_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+    acct_popover_box.set_margin_top(6);
+    acct_popover_box.set_margin_bottom(6);
+    acct_popover_box.set_margin_start(6);
+    acct_popover_box.set_margin_end(6);
+    let acct_popover = gtk4::Popover::builder()
+        .child(&acct_popover_box)
+        .position(gtk4::PositionType::Top)
+        .build();
+
+    let acct_btn = gtk4::MenuButton::builder()
+        .child(&acct_btn_content)
+        .popover(&acct_popover)
+        .hexpand(true)
+        .tooltip_text("Switch Tailscale account")
+        .build();
+    acct_btn.add_css_class("flat");
+    acct_btn.add_css_class("sidebar-account-btn");
+    acct_btn.set_margin_top(6);
+    acct_btn.set_margin_bottom(6);
+    acct_btn.set_margin_start(6);
+    acct_btn.set_margin_end(6);
+
+    let account_footer = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    account_footer.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+    account_footer.append(&acct_btn);
+
     let sidebar_toolbar = adw::ToolbarView::new();
     sidebar_toolbar.add_top_bar(&sidebar_header);
     sidebar_toolbar.set_content(Some(&sidebar_switcher));
+    sidebar_toolbar.add_bottom_bar(&account_footer);
 
     let sidebar_page = adw::NavigationPage::builder()
         .title("Tailscale")
         .child(&sidebar_toolbar)
         .build();
 
-    // Content header bar with clickable status / active exit node pill + AdwSpinner
+    // Content header bar: Connect switch (start), clickable status pill (center), spinner + refresh (end)
     let content_header = adw::HeaderBar::new();
+    let connect_switch = gtk4::Switch::builder()
+        .valign(gtk4::Align::Center)
+        .tooltip_text("Connect or disconnect Tailscale")
+        .build();
+    content_header.pack_start(&connect_switch);
+
     let status_pill_label = gtk4::Label::new(Some("Connecting…"));
     let status_pill_btn = gtk4::Button::builder()
         .child(&status_pill_label)
@@ -218,6 +261,19 @@ pub fn build_main_window(
             let _ = desktop::open_url("https://login.tailscale.com/admin");
         });
         app.add_action(&action_admin);
+
+        let ctrl_t = ctrl.clone();
+        let action_theme = gio::SimpleAction::new("toggle-theme", None);
+        action_theme.connect_activate(move |_, _| {
+            let style = adw::StyleManager::default();
+            let next = if style.is_dark() { "light" } else { "dark" };
+            preferences::apply_color_scheme(next);
+            let mut cfg = ctrl_t.current_config();
+            cfg.color_scheme = next.to_string();
+            ctrl_t.update_config(cfg);
+        });
+        app.add_action(&action_theme);
+        app.set_accels_for_action("app.toggle-theme", &["<Primary><Shift>d"]);
 
         let ctrl_r = ctrl.clone();
         let action_refresh = gio::SimpleAction::new("refresh", None);
@@ -347,6 +403,8 @@ pub fn build_main_window(
         let status_pill_label_c = status_pill_label.clone();
         let work_spinner_c = work_spinner.clone();
         let header_avatar_c = header_avatar.clone();
+        let acct_name_label_c = acct_name_label.clone();
+        let acct_sub_label_c = acct_sub_label.clone();
         let acct_popover_c = acct_popover.clone();
         let acct_popover_box_c = acct_popover_box.clone();
         let banner_c = banner.clone();
@@ -370,6 +428,8 @@ pub fn build_main_window(
                             &state,
                             &ctrl_c,
                             &header_avatar_c,
+                            &acct_name_label_c,
+                            &acct_sub_label_c,
                             &acct_popover_c,
                             &acct_popover_box_c,
                         );
@@ -425,10 +485,12 @@ fn update_account_switcher(
     state: &AppState,
     ctrl: &AppController,
     header_avatar: &adw::Avatar,
+    name_label: &gtk4::Label,
+    sub_label: &gtk4::Label,
     popover: &gtk4::Popover,
     container: &gtk4::Box,
 ) {
-    // Update sidebar header avatar
+    // Update pinned sidebar account footer (avatar, display name, login/tailnet)
     if let Some(ref current) = state.current_profile {
         load_avatar_image(
             header_avatar,
@@ -436,6 +498,15 @@ fn update_account_switcher(
             current.profile_pic_url.as_deref(),
             ctrl.runtime_handle(),
         );
+        name_label.set_text(&current.display_name);
+        let subtitle = if !current.login_name.is_empty() {
+            current.login_name.as_str()
+        } else if !current.network_domain.is_empty() {
+            current.network_domain.as_str()
+        } else {
+            "Signed in"
+        };
+        sub_label.set_text(subtitle);
     } else if let Some(ref self_node) = state.self_node {
         load_avatar_image(
             header_avatar,
@@ -443,8 +514,17 @@ fn update_account_switcher(
             None,
             ctrl.runtime_handle(),
         );
+        let display = if !self_node.user_display_name.is_empty() {
+            self_node.user_display_name.as_str()
+        } else {
+            self_node.host_name.as_str()
+        };
+        name_label.set_text(display);
+        sub_label.set_text(&self_node.user_login_name);
     } else {
         load_avatar_image(header_avatar, "Tailscale", None, ctrl.runtime_handle());
+        name_label.set_text("Tailscale");
+        sub_label.set_text("Not signed in");
     }
 
     // Rebuild compact account switcher popover

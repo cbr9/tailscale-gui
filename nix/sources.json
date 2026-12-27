@@ -1,12 +1,12 @@
 {
-  "version": "0.1.0",
-  "tag": "v0.1.0",
+  "version": "0.2.0",
+  "tag": "v0.2.0",
   "x86_64-linux": {
-    "url": "https://github.com/cbr9/tailscale-gui/releases/download/v0.1.0/tailscale-gui-v0.1.0-x86_64-linux.tar.gz",
-    "hash": "sha256-U4Z9AThTJiBY+EbfAN5cShzNOJuH736/WMPWMIuK/yo="
+    "url": "https://github.com/cbr9/tailscale-gui/releases/download/v0.2.0/tailscale-gui-v0.2.0-x86_64-linux.tar.gz",
+    "hash": "sha256-uLPFjzgeVV3CvQE0SFDVlAwA6Panu3NsZgrTmyHuUR0="
   },
   "aarch64-linux": {
-    "url": "https://github.com/cbr9/tailscale-gui/releases/download/v0.1.0/tailscale-gui-v0.1.0-aarch64-linux.tar.gz",
-    "hash": "sha256-4bOOrhJ2TczZkiVWO9kg5W38m7/bEIctChmmnfuGLm8="
+    "url": "https://github.com/cbr9/tailscale-gui/releases/download/v0.2.0/tailscale-gui-v0.2.0-aarch64-linux.tar.gz",
+    "hash": "sha256-ynrNYkFdcizE9Vq+fXxC+vsbz9rPZtL1ZLafGU1Yc3E="
   }
 }

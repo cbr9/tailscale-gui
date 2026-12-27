@@ -162,6 +162,13 @@ impl Backend {
         }
     }
 
+    pub async fn read_waiting_file_bytes(&self, name: &str, max_bytes: usize) -> Result<Vec<u8>> {
+        match self {
+            Self::Live(c) => c.read_waiting_file_bytes(name, max_bytes).await,
+            Self::Mock(m) => m.read_waiting_file_bytes(name, max_bytes).await,
+        }
+    }
+
     pub async fn watch_ipn_bus<F>(&self, on_event: F) -> Result<()>
     where
         F: FnMut(IpnBusEvent) + Send,

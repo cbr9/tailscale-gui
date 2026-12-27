@@ -731,6 +731,21 @@ impl LocalApiClient {
         Ok(())
     }
 
+    /// Read a small waiting Taildrop file (e.g. `.txt`, `.url`, `.inetloc`) without deleting it.
+    pub async fn read_waiting_file_bytes(&self, name: &str, max_bytes: usize) -> Result<Vec<u8>> {
+        let encoded = urlencoding::encode(name);
+        let path = format!("/localapi/v0/files/{encoded}");
+        let (status, bytes) = self.send_request(Method::GET, &path, None, None).await?;
+        if !status.is_success() {
+            let msg = String::from_utf8_lossy(&bytes).trim().to_string();
+            return Err(anyhow!("Failed to read waiting file ({status}): {msg}"));
+        }
+        if bytes.len() > max_bytes {
+            return Err(anyhow!("File exceeds snippet preview limit"));
+        }
+        Ok(bytes.to_vec())
+    }
+
     /// Streams real-time IPN bus events from `tailscaled`, invoking `on_event` whenever state changes.
     pub async fn watch_ipn_bus<F>(&self, mut on_event: F) -> Result<()>
     where

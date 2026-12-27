@@ -316,17 +316,115 @@ impl AppController {
                     self.receive_waiting_file(file.name, dest);
                 }
             } else if cfg.notifications {
-                let summary = if newly_arrived.len() == 1 {
-                    format!(
-                        "{} ({}) is ready to save",
-                        newly_arrived[0].name,
-                        format_bytes(newly_arrived[0].size)
-                    )
-                } else {
-                    format!("{} incoming Taildrop files waiting", newly_arrived.len())
-                };
-                desktop::notify("Taildrop File Received", &summary);
+                self.notify_incoming_taildrop(newly_arrived, cfg.download_dir)
+                    .await;
             }
+        }
+    }
+
+    async fn notify_incoming_taildrop(&self, newly_arrived: Vec<WaitingFile>, download_dir: String) {
+        if newly_arrived.len() == 1 {
+            let file = &newly_arrived[0];
+            if desktop::is_snippet_candidate(&file.name, file.size) {
+                if let Ok(bytes) = self
+                    .backend
+                    .read_waiting_file_bytes(&file.name, desktop::MAX_SNIPPET_BYTES as usize)
+                    .await
+                {
+                    if let Some(snippet) = desktop::parse_taildrop_snippet(&file.name, &bytes) {
+                        let ctrl = self.clone();
+                        let name = file.name.clone();
+                        let dest = PathBuf::from(download_dir);
+                        match snippet {
+                            desktop::TaildropSnippet::Link { url } => {
+                                let preview = desktop::truncate_preview(&url, 160);
+                                desktop::notify_with_actions(
+                                    "Taildrop Link Received",
+                                    &preview,
+                                    &[
+                                        ("copy", "Copy Link"),
+                                        ("open", "Open Link"),
+                                        ("save", "Save File"),
+                                    ],
+                                    move |action| match action.as_str() {
+                                        "copy" => {
+                                            if let Err(err) = desktop::copy_to_clipboard(&url) {
+                                                ctrl.toast_error(err);
+                                            } else {
+                                                ctrl.toast_info("Copied Taildrop link to clipboard");
+                                                ctrl.delete_waiting_file_silent(name);
+                                            }
+                                        }
+                                        "open" => {
+                                            if let Err(err) = desktop::open_url(&url) {
+                                                ctrl.toast_error(err);
+                                            } else {
+                                                ctrl.delete_waiting_file_silent(name);
+                                            }
+                                        }
+                                        "save" => ctrl.receive_waiting_file(name, dest),
+                                        _ => {}
+                                    },
+                                );
+                                return;
+                            }
+                            desktop::TaildropSnippet::Text { text } => {
+                                let preview = desktop::truncate_preview(&text, 160);
+                                desktop::notify_with_actions(
+                                    "Taildrop Text Received",
+                                    &preview,
+                                    &[("copy", "Copy to Clipboard"), ("save", "Save File")],
+                                    move |action| match action.as_str() {
+                                        "copy" => {
+                                            if let Err(err) = desktop::copy_to_clipboard(&text) {
+                                                ctrl.toast_error(err);
+                                            } else {
+                                                ctrl.toast_info("Copied Taildrop text to clipboard");
+                                                ctrl.delete_waiting_file_silent(name);
+                                            }
+                                        }
+                                        "save" => ctrl.receive_waiting_file(name, dest),
+                                        _ => {}
+                                    },
+                                );
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let summary = format!(
+                "{} ({}) is ready to save",
+                file.name,
+                format_bytes(file.size)
+            );
+            let ctrl = self.clone();
+            let name = file.name.clone();
+            let dest = PathBuf::from(download_dir);
+            desktop::notify_with_actions(
+                "Taildrop File Received",
+                &summary,
+                &[("save", "Save File"), ("open", "Open Taildrop")],
+                move |action| match action.as_str() {
+                    "save" => ctrl.receive_waiting_file(name, dest),
+                    "open" => ctrl.show_window(Some("taildrop")),
+                    _ => {}
+                },
+            );
+        } else {
+            let summary = format!("{} incoming Taildrop files waiting", newly_arrived.len());
+            let ctrl = self.clone();
+            desktop::notify_with_actions(
+                "Taildrop Files Received",
+                &summary,
+                &[("save_all", "Save All"), ("open", "Open Taildrop")],
+                move |action| match action.as_str() {
+                    "save_all" => ctrl.receive_all_waiting_files(),
+                    "open" => ctrl.show_window(Some("taildrop")),
+                    _ => {}
+                },
+            );
         }
     }
 
@@ -749,10 +847,97 @@ impl AppController {
                     ctrl.refresh_now().await;
                     ctrl.toast_info(format!("Saved {name} to {}", saved_path.display()));
                     if ctrl.current_config().notifications {
-                        desktop::notify(
-                            "Taildrop Saved",
-                            &format!("Saved to {}", saved_path.display()),
-                        );
+                        let folder = saved_path
+                            .parent()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .unwrap_or_else(|| ctrl.current_config().download_dir);
+                        let saved_str = saved_path.to_string_lossy().to_string();
+                        let snippet = if desktop::is_snippet_candidate(&name, size) {
+                            tokio::fs::read(&saved_path)
+                                .await
+                                .ok()
+                                .and_then(|b| desktop::parse_taildrop_snippet(&name, &b))
+                        } else {
+                            None
+                        };
+
+                        match snippet {
+                            Some(desktop::TaildropSnippet::Link { url }) => {
+                                let preview = desktop::truncate_preview(&url, 140);
+                                let ctrl_n = ctrl.clone();
+                                desktop::notify_with_actions(
+                                    "Taildrop Link Saved",
+                                    &format!("{preview}\nSaved to {saved_str}"),
+                                    &[
+                                        ("copy", "Copy Link"),
+                                        ("open", "Open Link"),
+                                        ("folder", "Open Folder"),
+                                    ],
+                                    move |action| match action.as_str() {
+                                        "copy" => {
+                                            if let Err(err) = desktop::copy_to_clipboard(&url) {
+                                                ctrl_n.toast_error(err);
+                                            } else {
+                                                ctrl_n.toast_info("Copied Taildrop link to clipboard");
+                                            }
+                                        }
+                                        "open" => {
+                                            if let Err(err) = desktop::open_url(&url) {
+                                                ctrl_n.toast_error(err);
+                                            }
+                                        }
+                                        "folder" => {
+                                            let _ = desktop::open_url(&folder);
+                                        }
+                                        _ => {}
+                                    },
+                                );
+                            }
+                            Some(desktop::TaildropSnippet::Text { text }) => {
+                                let preview = desktop::truncate_preview(&text, 140);
+                                let ctrl_n = ctrl.clone();
+                                desktop::notify_with_actions(
+                                    "Taildrop Text Saved",
+                                    &format!("{preview}\nSaved to {saved_str}"),
+                                    &[("copy", "Copy to Clipboard"), ("folder", "Open Folder")],
+                                    move |action| match action.as_str() {
+                                        "copy" => {
+                                            if let Err(err) = desktop::copy_to_clipboard(&text) {
+                                                ctrl_n.toast_error(err);
+                                            } else {
+                                                ctrl_n.toast_info("Copied Taildrop text to clipboard");
+                                            }
+                                        }
+                                        "folder" => {
+                                            let _ = desktop::open_url(&folder);
+                                        }
+                                        _ => {}
+                                    },
+                                );
+                            }
+                            None => {
+                                let ctrl_n = ctrl.clone();
+                                desktop::notify_with_actions(
+                                    "Taildrop Saved",
+                                    &format!("Saved to {saved_str}"),
+                                    &[("copy_path", "Copy Path"), ("folder", "Open Folder")],
+                                    move |action| match action.as_str() {
+                                        "copy_path" => {
+                                            if let Err(err) = desktop::copy_to_clipboard(&saved_str)
+                                            {
+                                                ctrl_n.toast_error(err);
+                                            } else {
+                                                ctrl_n.toast_info("Copied file path to clipboard");
+                                            }
+                                        }
+                                        "folder" => {
+                                            let _ = desktop::open_url(&folder);
+                                        }
+                                        _ => {}
+                                    },
+                                );
+                            }
+                        }
                     }
                 }
                 Err(err) => {
@@ -787,6 +972,106 @@ impl AppController {
                 }
                 Err(err) => ctrl.toast_error(format!("Failed to delete {name}: {err}")),
             }
+        });
+    }
+
+    fn delete_waiting_file_silent(&self, name: String) {
+        let ctrl = self.clone();
+        self.rt.spawn(async move {
+            if ctrl.backend.delete_waiting_file(&name).await.is_ok() {
+                ctrl.refresh_now().await;
+            }
+        });
+    }
+
+    /// Copy the text or URL inside an incoming Taildrop snippet file to the system clipboard.
+    pub fn copy_waiting_snippet(&self, name: String) {
+        let ctrl = self.clone();
+        self.rt.spawn(async move {
+            match ctrl
+                .backend
+                .read_waiting_file_bytes(&name, desktop::MAX_SNIPPET_BYTES as usize)
+                .await
+            {
+                Ok(bytes) => {
+                    let (payload, kind) = match desktop::parse_taildrop_snippet(&name, &bytes) {
+                        Some(desktop::TaildropSnippet::Link { url }) => (url, "link"),
+                        Some(desktop::TaildropSnippet::Text { text }) => (text, "text"),
+                        None => (String::from_utf8_lossy(&bytes).trim().to_string(), "text"),
+                    };
+                    if payload.is_empty() {
+                        ctrl.toast_error(format!("{name} is empty"));
+                        return;
+                    }
+                    if let Err(err) = desktop::copy_to_clipboard(&payload) {
+                        ctrl.toast_error(err);
+                    } else {
+                        ctrl.toast_info(format!("Copied {kind} from {name} to clipboard"));
+                        let _ = ctrl.backend.delete_waiting_file(&name).await;
+                        ctrl.refresh_now().await;
+                    }
+                }
+                Err(err) => ctrl.toast_error(format!("Failed to read {name}: {err}")),
+            }
+        });
+    }
+
+    /// Open the URL inside an incoming Taildrop link file (`.url`, `.inetloc`, `.webloc`, or `.txt`).
+    pub fn open_waiting_link(&self, name: String) {
+        let ctrl = self.clone();
+        self.rt.spawn(async move {
+            match ctrl
+                .backend
+                .read_waiting_file_bytes(&name, desktop::MAX_SNIPPET_BYTES as usize)
+                .await
+            {
+                Ok(bytes) => match desktop::parse_taildrop_snippet(&name, &bytes) {
+                    Some(desktop::TaildropSnippet::Link { url }) => {
+                        if let Err(err) = desktop::open_url(&url) {
+                            ctrl.toast_error(err);
+                        } else {
+                            ctrl.toast_info(format!("Opened {url}"));
+                            let _ = ctrl.backend.delete_waiting_file(&name).await;
+                            ctrl.refresh_now().await;
+                        }
+                    }
+                    _ => ctrl.toast_error(format!("No URL found in {name}")),
+                },
+                Err(err) => ctrl.toast_error(format!("Failed to read {name}: {err}")),
+            }
+        });
+    }
+
+    /// Send the current clipboard text or URL to a Taildrop peer (as `.url` for links, `.txt` for text).
+    pub fn send_clipboard_to_peer(&self, peer_id: String, peer_name: String) {
+        let ctrl = self.clone();
+        self.rt.spawn(async move {
+            let text = match tokio::task::spawn_blocking(desktop::read_clipboard).await {
+                Ok(Ok(t)) => t,
+                Ok(Err(err)) => {
+                    ctrl.toast_error(err);
+                    return;
+                }
+                Err(err) => {
+                    ctrl.toast_error(format!("Clipboard read failed: {err}"));
+                    return;
+                }
+            };
+            let (filename, content) = desktop::format_clipboard_for_taildrop(&text);
+            let dir = std::env::temp_dir().join(format!(
+                "tailscale-clip-{}",
+                Utc::now().timestamp_millis()
+            ));
+            if let Err(err) = tokio::fs::create_dir_all(&dir).await {
+                ctrl.toast_error(format!("Temp dir failed: {err}"));
+                return;
+            }
+            let file_path = dir.join(filename);
+            if let Err(err) = tokio::fs::write(&file_path, content.as_bytes()).await {
+                ctrl.toast_error(format!("Failed to stage clipboard file: {err}"));
+                return;
+            }
+            ctrl.send_files(peer_id, peer_name, vec![file_path]);
         });
     }
 }

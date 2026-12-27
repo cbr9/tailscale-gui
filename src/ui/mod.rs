@@ -115,7 +115,7 @@ pub fn build_main_window(
 
     let sidebar_header = adw::HeaderBar::new();
 
-    // Primary menu button (Admin Console, Toggle Dark Mode, Shortcuts, About, Quit)
+    // Primary menu button at the top-left of the sidebar
     let menu = gio::Menu::new();
     menu.append(Some("Open Admin Console"), Some("app.admin-console"));
     menu.append(Some("Toggle Dark Mode"), Some("app.toggle-theme"));
@@ -132,7 +132,63 @@ pub fn build_main_window(
         .menu_model(&menu)
         .tooltip_text("Main Menu")
         .build();
-    sidebar_header.pack_end(&menu_btn);
+    sidebar_header.pack_start(&menu_btn);
+
+    // Compact Connection Status + On/Off toggle card inside the sidebar (works cleanly even with titlebars disabled)
+    let status_dot = gtk4::Label::new(Some("●"));
+    status_dot.add_css_class("sidebar-status-dot-disconnected");
+    status_dot.set_valign(gtk4::Align::Center);
+
+    let status_pill_label = gtk4::Label::builder()
+        .label("Connecting…")
+        .halign(gtk4::Align::Start)
+        .hexpand(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["sidebar-status-label"])
+        .build();
+
+    let status_pill_btn = gtk4::Button::builder()
+        .valign(gtk4::Align::Center)
+        .hexpand(true)
+        .tooltip_text("View connection or active exit node")
+        .build();
+    status_pill_btn.add_css_class("flat");
+    {
+        let inner = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        inner.append(&status_dot);
+        inner.append(&status_pill_label);
+        status_pill_btn.set_child(Some(&inner));
+    }
+    {
+        let ctrl_c = ctrl.clone();
+        let stack_c = view_stack.clone();
+        status_pill_btn.connect_clicked(move |_| {
+            if ctrl_c.current_state().active_exit_node.is_some() {
+                stack_c.set_visible_child_name("exit_nodes");
+            } else {
+                stack_c.set_visible_child_name("devices");
+            }
+        });
+    }
+
+    let connect_switch = gtk4::Switch::builder()
+        .valign(gtk4::Align::Center)
+        .tooltip_text("Connect or disconnect Tailscale")
+        .build();
+
+    let status_card = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    status_card.add_css_class("sidebar-status-card");
+    status_card.set_margin_top(6);
+    status_card.set_margin_bottom(6);
+    status_card.set_margin_start(10);
+    status_card.set_margin_end(10);
+    status_card.append(&status_pill_btn);
+    status_card.append(&connect_switch);
+
+    let sidebar_body = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    sidebar_body.append(&status_card);
+    sidebar_switcher.set_vexpand(true);
+    sidebar_body.append(&sidebar_switcher);
 
     // Pinned Account Switcher footer at the bottom of the sidebar
     let header_avatar = adw::Avatar::builder()
@@ -198,7 +254,7 @@ pub fn build_main_window(
 
     let sidebar_toolbar = adw::ToolbarView::new();
     sidebar_toolbar.add_top_bar(&sidebar_header);
-    sidebar_toolbar.set_content(Some(&sidebar_switcher));
+    sidebar_toolbar.set_content(Some(&sidebar_body));
     sidebar_toolbar.add_bottom_bar(&account_footer);
 
     let sidebar_page = adw::NavigationPage::builder()
@@ -206,35 +262,24 @@ pub fn build_main_window(
         .child(&sidebar_toolbar)
         .build();
 
-    // Content header bar: Connect switch (start), clickable status pill (center), spinner + refresh (end)
+    // Minimal content header bar: active page title + refresh/spinner only
     let content_header = adw::HeaderBar::new();
-    let connect_switch = gtk4::Switch::builder()
-        .valign(gtk4::Align::Center)
-        .tooltip_text("Connect or disconnect Tailscale")
-        .build();
-    content_header.pack_start(&connect_switch);
-
-    let status_pill_label = gtk4::Label::new(Some("Connecting…"));
-    let status_pill_btn = gtk4::Button::builder()
-        .child(&status_pill_label)
-        .valign(gtk4::Align::Center)
-        .tooltip_text("Click to manage connection or active exit node")
-        .build();
-    status_pill_btn.add_css_class("flat");
-    status_pill_btn.add_css_class("status-pill");
-    status_pill_btn.add_css_class("status-disconnected");
+    let content_title = adw::WindowTitle::new("Devices", "");
+    content_header.set_title_widget(Some(&content_title));
     {
-        let ctrl_c = ctrl.clone();
-        let stack_c = view_stack.clone();
-        status_pill_btn.connect_clicked(move |_| {
-            if ctrl_c.current_state().active_exit_node.is_some() {
-                stack_c.set_visible_child_name("exit_nodes");
-            } else {
-                stack_c.set_visible_child_name("devices");
-            }
+        let title_c = content_title.clone();
+        view_stack.connect_visible_child_name_notify(move |stack| {
+            let title = match stack.visible_child_name().as_deref() {
+                Some("exit_nodes") => "Exit Nodes",
+                Some("taildrop") => "Taildrop",
+                Some("serve") => "Serve & Funnel",
+                Some("accounts") => "Accounts",
+                Some("preferences") => "Preferences",
+                _ => "Devices",
+            };
+            title_c.set_title(title);
         });
     }
-    content_header.set_title_widget(Some(&status_pill_btn));
 
     let work_spinner = adw::Spinner::builder()
         .visible(false)
@@ -399,7 +444,7 @@ pub fn build_main_window(
         let split_view_c = split_view.clone();
         let toast_overlay_c = toast_overlay.clone();
         let connect_switch_c = connect_switch.clone();
-        let status_pill_btn_c = status_pill_btn.clone();
+        let status_dot_c = status_dot.clone();
         let status_pill_label_c = status_pill_label.clone();
         let work_spinner_c = work_spinner.clone();
         let header_avatar_c = header_avatar.clone();
@@ -419,7 +464,7 @@ pub fn build_main_window(
                         update_header_and_banner(
                             &state,
                             &connect_switch_c,
-                            &status_pill_btn_c,
+                            &status_dot_c,
                             &status_pill_label_c,
                             &banner_c,
                             &syncing_c,
@@ -629,7 +674,7 @@ fn show_about_dialog(parent: &adw::ApplicationWindow) {
 fn update_header_and_banner(
     state: &AppState,
     connect_switch: &gtk4::Switch,
-    status_pill_btn: &gtk4::Button,
+    status_dot: &gtk4::Label,
     status_pill_label: &gtk4::Label,
     banner: &adw::Banner,
     syncing: &Cell<bool>,
@@ -641,29 +686,29 @@ fn update_header_and_banner(
     syncing.set(false);
 
     for cls in [
-        "status-connected",
-        "status-exit-node",
-        "status-disconnected",
-        "status-warning",
+        "sidebar-status-dot-connected",
+        "sidebar-status-dot-exit",
+        "sidebar-status-dot-disconnected",
+        "sidebar-status-dot-warning",
     ] {
-        status_pill_btn.remove_css_class(cls);
+        status_dot.remove_css_class(cls);
     }
 
     if !state.daemon_reachable {
         status_pill_label.set_text("Daemon Offline");
-        status_pill_btn.add_css_class("status-warning");
+        status_dot.add_css_class("sidebar-status-dot-warning");
     } else if state.backend_state == "NeedsLogin" {
         status_pill_label.set_text("Needs Login");
-        status_pill_btn.add_css_class("status-warning");
+        status_dot.add_css_class("sidebar-status-dot-warning");
     } else if !state.connected {
         status_pill_label.set_text(&state.backend_state);
-        status_pill_btn.add_css_class("status-disconnected");
+        status_dot.add_css_class("sidebar-status-dot-disconnected");
     } else if let Some(ref exit) = state.active_exit_node {
         status_pill_label.set_text(&format!("Exit: {}", exit.name));
-        status_pill_btn.add_css_class("status-exit-node");
+        status_dot.add_css_class("sidebar-status-dot-exit");
     } else {
         status_pill_label.set_text("Connected");
-        status_pill_btn.add_css_class("status-connected");
+        status_dot.add_css_class("sidebar-status-dot-connected");
     }
 
     // Banner priority: Operator error > Daemon unreachable > NeedsLogin/Expired > Health > Demo Mode

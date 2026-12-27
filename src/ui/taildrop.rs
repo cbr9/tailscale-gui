@@ -85,18 +85,29 @@ impl TaildropPage {
         drop_title.add_css_class("heading");
         drop_box.append(&drop_title);
 
-        let drop_sub = gtk4::Label::new(Some("Or pick one or more files from your computer"));
+        let drop_sub = gtk4::Label::new(Some(
+            "Or pick files from your computer, or share your clipboard (links & text)",
+        ));
         drop_sub.add_css_class("dim-caption");
         drop_box.append(&drop_sub);
 
-        let pick_btn = gtk4::Button::builder()
-            .label("Choose Files…")
-            .halign(gtk4::Align::Center)
-            .margin_top(4)
-            .build();
+        let drop_actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        drop_actions.set_halign(gtk4::Align::Center);
+        drop_actions.set_margin_top(4);
+
+        let pick_btn = gtk4::Button::builder().label("Choose Files…").build();
         pick_btn.add_css_class("suggested-action");
         pick_btn.add_css_class("pill");
-        drop_box.append(&pick_btn);
+        drop_actions.append(&pick_btn);
+
+        let send_clip_btn = gtk4::Button::builder()
+            .label("Send Clipboard")
+            .tooltip_text("Send clipboard URL (.url) or text (.txt) to the selected device")
+            .build();
+        send_clip_btn.add_css_class("pill");
+        drop_actions.append(&send_clip_btn);
+
+        drop_box.append(&drop_actions);
 
         send_group.add(&drop_box);
         page.add(&send_group);
@@ -237,6 +248,21 @@ impl TaildropPage {
         }
 
         // Wire Drag-and-Drop onto drop_box
+        // Wire Send Clipboard button
+        {
+            let this_c = this.clone();
+            send_clip_btn.connect_clicked(move |_| {
+                let Some((peer_id, peer_name)) = this_c.selected_target() else {
+                    this_c
+                        .ctrl
+                        .toast_error("Select a recipient device before sending clipboard");
+                    return;
+                };
+                this_c.ctrl.send_clipboard_to_peer(peer_id, peer_name);
+            });
+        }
+
+        // Wire GTK4 Drag-and-Drop onto drop_box
         {
             let drop_target =
                 gtk4::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
@@ -429,6 +455,36 @@ impl TaildropPage {
                     .title(&file.name)
                     .subtitle(format_bytes(file.size))
                     .build();
+
+                if desktop::is_snippet_candidate(&file.name, file.size) {
+                    if desktop::is_link_shortcut(&file.name) {
+                        let open_btn = gtk4::Button::builder()
+                            .icon_name("adw-external-link-symbolic")
+                            .valign(gtk4::Align::Center)
+                            .tooltip_text("Open link in browser")
+                            .build();
+                        open_btn.add_css_class("flat");
+                        let ctrl = self.ctrl.clone();
+                        let name = file.name.clone();
+                        open_btn.connect_clicked(move |_| {
+                            ctrl.open_waiting_link(name.clone());
+                        });
+                        row.add_suffix(&open_btn);
+                    }
+
+                    let copy_btn = gtk4::Button::builder()
+                        .icon_name("edit-copy-symbolic")
+                        .valign(gtk4::Align::Center)
+                        .tooltip_text("Copy text or link to clipboard")
+                        .build();
+                    copy_btn.add_css_class("flat");
+                    let ctrl = self.ctrl.clone();
+                    let name = file.name.clone();
+                    copy_btn.connect_clicked(move |_| {
+                        ctrl.copy_waiting_snippet(name.clone());
+                    });
+                    row.add_suffix(&copy_btn);
+                }
 
                 let save_btn = gtk4::Button::builder()
                     .label("Save")

@@ -465,6 +465,21 @@ impl MockBackend {
         guard.waiting_files.retain(|f| f.name != name);
         Ok(())
     }
+
+    pub async fn read_waiting_file_bytes(&self, name: &str, max_bytes: usize) -> Result<Vec<u8>> {
+        let lower = name.to_ascii_lowercase();
+        let data = if lower.ends_with(".url") {
+            b"[InternetShortcut]\nURL=https://tailscale.com/kb/1106/taildrop\n".to_vec()
+        } else if lower.ends_with(".inetloc") || lower.ends_with(".webloc") {
+            br#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>URL</key><string>https://tailscale.com/kb/1106/taildrop</string></dict></plist>"#.to_vec()
+        } else {
+            format!("Demo Taildrop text snippet from {name}\n").into_bytes()
+        };
+        if data.len() > max_bytes {
+            return Err(anyhow!("File exceeds snippet preview limit"));
+        }
+        Ok(data)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

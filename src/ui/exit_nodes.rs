@@ -11,6 +11,7 @@ pub struct ExitNodesPage {
     pub root: gtk4::Widget,
     ctrl: AppController,
     active_group: adw::PreferencesGroup,
+    favorites_group: adw::PreferencesGroup,
     personal_group: adw::PreferencesGroup,
     mullvad_search_group: adw::PreferencesGroup,
     mullvad_group: adw::PreferencesGroup,
@@ -20,6 +21,7 @@ pub struct ExitNodesPage {
     syncing: Rc<Cell<bool>>,
     last_state: Rc<RefCell<AppState>>,
     active_rows: Rc<RefCell<Vec<gtk4::Widget>>>,
+    favorite_rows: Rc<RefCell<Vec<gtk4::Widget>>>,
     personal_rows: Rc<RefCell<Vec<gtk4::Widget>>>,
     mullvad_rows: Rc<RefCell<Vec<gtk4::Widget>>>,
 }
@@ -33,6 +35,14 @@ impl ExitNodesPage {
             .title("Active Exit Node")
             .build();
         page.add(&active_group);
+
+        // 1b. Pinned Tray Favorites group (shown when user has starred exit nodes)
+        let favorites_group = adw::PreferencesGroup::builder()
+            .title("Favorite Exit Nodes")
+            .description("Pinned favorites appear directly in the system tray menu")
+            .visible(false)
+            .build();
+        page.add(&favorites_group);
 
         // 2. Exit Node options (parity with macOS/Windows)
         let options_group = adw::PreferencesGroup::builder()
@@ -125,6 +135,7 @@ impl ExitNodesPage {
             root: page.upcast(),
             ctrl,
             active_group,
+            favorites_group,
             personal_group,
             mullvad_search_group,
             mullvad_group,
@@ -134,6 +145,7 @@ impl ExitNodesPage {
             syncing,
             last_state: Rc::new(RefCell::new(AppState::default())),
             active_rows: Rc::new(RefCell::new(Vec::new())),
+            favorite_rows: Rc::new(RefCell::new(Vec::new())),
             personal_rows: Rc::new(RefCell::new(Vec::new())),
             mullvad_rows: Rc::new(RefCell::new(Vec::new())),
         };
@@ -165,6 +177,7 @@ impl ExitNodesPage {
         self.syncing.set(false);
 
         self.rebuild_active(state);
+        self.rebuild_favorites(state);
         self.rebuild_personal(state);
         self.rebuild_mullvad();
     }
@@ -172,6 +185,76 @@ impl ExitNodesPage {
     fn clear(group: &adw::PreferencesGroup, rows: &Rc<RefCell<Vec<gtk4::Widget>>>) {
         for w in rows.borrow_mut().drain(..) {
             group.remove(&w);
+        }
+    }
+
+    fn make_star_button(&self, id: String, label: String) -> gtk4::Button {
+        let is_fav = self.ctrl.is_favorite_exit_node(&id);
+        let btn = gtk4::Button::builder()
+            .icon_name(if is_fav {
+                "starred-symbolic"
+            } else {
+                "non-starred-symbolic"
+            })
+            .valign(gtk4::Align::Center)
+            .tooltip_text(if is_fav {
+                "Remove from tray favorites"
+            } else {
+                "Pin to tray favorites"
+            })
+            .build();
+        btn.add_css_class("flat");
+        let ctrl = self.ctrl.clone();
+        btn.connect_clicked(move |_| {
+            ctrl.toggle_favorite_exit_node(id.clone(), label.clone());
+        });
+        btn
+    }
+
+    fn rebuild_favorites(&self, state: &AppState) {
+        Self::clear(&self.favorites_group, &self.favorite_rows);
+        let favorites = self.ctrl.current_config().favorite_exit_nodes;
+        self.favorites_group.set_visible(!favorites.is_empty());
+        if favorites.is_empty() {
+            return;
+        }
+
+        let active_id = state
+            .active_exit_node
+            .as_ref()
+            .map(|e| e.id.as_str())
+            .unwrap_or("");
+
+        for fav in favorites {
+            let is_active = fav.id == active_id;
+            let row = adw::ActionRow::builder().title(&fav.label).build();
+
+            let star_btn = self.make_star_button(fav.id.clone(), fav.label.clone());
+            row.add_suffix(&star_btn);
+
+            let btn = gtk4::Button::builder()
+                .label(if is_active { "Disconnect" } else { "Use" })
+                .valign(gtk4::Align::Center)
+                .build();
+            if is_active {
+                btn.add_css_class("destructive-action");
+            } else {
+                btn.add_css_class("suggested-action");
+            }
+            let ctrl = self.ctrl.clone();
+            let id = fav.id.clone();
+            let label = fav.label.clone();
+            btn.connect_clicked(move |_| {
+                if is_active {
+                    ctrl.set_exit_node(String::new(), None);
+                } else {
+                    ctrl.set_exit_node(id.clone(), Some(label.clone()));
+                }
+            });
+            row.add_suffix(&btn);
+
+            self.favorites_group.add(&row);
+            self.favorite_rows.borrow_mut().push(row.upcast());
         }
     }
 
@@ -277,6 +360,9 @@ impl ExitNodesPage {
             });
             row.add_prefix(&dot);
 
+            let star_btn = self.make_star_button(exit.id.clone(), exit.name.clone());
+            row.add_suffix(&star_btn);
+
             let btn = gtk4::Button::builder()
                 .label(if exit.active { "Active" } else { "Use" })
                 .valign(gtk4::Align::Center)
@@ -374,6 +460,10 @@ impl ExitNodesPage {
                         city.online_count
                     ))
                     .build();
+
+                let fav_label = format!("{} {}, {}", country.flag, city.city, country.country);
+                let star_btn = self.make_star_button(city.best_node_id.clone(), fav_label);
+                city_row.add_suffix(&star_btn);
 
                 let connect_btn = gtk4::Button::builder()
                     .label(if city.active { "Disconnect" } else { "Connect" })

@@ -313,19 +313,39 @@ impl Tray for TailscaleTray {
             .into(),
         );
 
-        if !self.state.personal_exits.is_empty() {
-            exit_items.push(MenuItem::Separator);
-            for exit in &self.state.personal_exits {
-                let id = exit.id.clone();
-                let name = exit.name.clone();
-                let dot = if exit.online { "●" } else { "○" };
+        // Show only pinned Favorite Exit Nodes in the tray to keep the menu fast and clutter-free
+        let active_exit_id = self
+            .state
+            .active_exit_node
+            .as_ref()
+            .map(|e| e.id.as_str())
+            .unwrap_or("");
+
+        exit_items.push(MenuItem::Separator);
+        if cfg.favorite_exit_nodes.is_empty() {
+            exit_items.push(
+                StandardItem {
+                    label: "No favorite exit nodes pinned".into(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        } else {
+            for fav in &cfg.favorite_exit_nodes {
+                let id = fav.id.clone();
+                let label = fav.label.clone();
+                let is_active = fav.id == active_exit_id;
                 exit_items.push(
                     CheckmarkItem {
-                        label: format!("{dot} {name}"),
-                        checked: exit.active,
-                        enabled: exit.online || exit.active,
+                        label: format!("★ {label}"),
+                        checked: is_active,
                         activate: Box::new(move |tray: &mut Self| {
-                            tray.ctrl.set_exit_node(id.clone(), Some(name.clone()));
+                            if is_active {
+                                tray.ctrl.set_exit_node(String::new(), None);
+                            } else {
+                                tray.ctrl.set_exit_node(id.clone(), Some(label.clone()));
+                            }
                         }),
                         ..Default::default()
                     }
@@ -334,121 +354,17 @@ impl Tray for TailscaleTray {
             }
         }
 
-        if !self.state.mullvad_groups.is_empty() {
-            exit_items.push(MenuItem::Separator);
-            // D-Bus tray menus cannot host a search box; when a tailnet has many Mullvad
-            // countries (> 15), jump straight to the searchable GTK4 Exit Nodes picker instead
-            // of spawning an unwieldy 40+ item submenu.
-            if self.state.mullvad_groups.len() > 15 {
-                exit_items.push(
-                    StandardItem {
-                        label: format!(
-                            "Search Mullvad Exit Nodes ({} countries)…",
-                            self.state.mullvad_groups.len()
-                        ),
-                        activate: Box::new(|tray: &mut Self| {
-                            tray.ctrl.show_window(Some("exit_nodes"));
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                );
-            } else {
-                let is_gnome = std::env::var("XDG_CURRENT_DESKTOP")
-                    .map(|v| v.to_ascii_uppercase().contains("GNOME"))
-                    .unwrap_or(false);
-                let mut country_menus: Vec<MenuItem<Self>> = Vec::new();
-                country_menus.push(
-                    StandardItem {
-                        label: "Search Locations…".into(),
-                        activate: Box::new(|tray: &mut Self| {
-                            tray.ctrl.show_window(Some("exit_nodes"));
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                );
-                country_menus.push(MenuItem::Separator);
-
-                for country in &self.state.mullvad_groups {
-                    let best_country_id = country.best_node_id.clone();
-                    let best_country_label = format!("{} (Best Available)", country.country);
-
-                    if is_gnome {
-                        country_menus.push(
-                            CheckmarkItem {
-                                label: format!("{} {}", country.flag, country.country),
-                                checked: country.active,
-                                activate: Box::new(move |tray: &mut Self| {
-                                    tray.ctrl.set_exit_node(
-                                        best_country_id.clone(),
-                                        Some(best_country_label.clone()),
-                                    );
-                                }),
-                                ..Default::default()
-                            }
-                            .into(),
-                        );
-                    } else {
-                        let mut city_items: Vec<MenuItem<Self>> = Vec::new();
-                        city_items.push(
-                            StandardItem {
-                                label: "Best Available".into(),
-                                activate: Box::new(move |tray: &mut Self| {
-                                    tray.ctrl.set_exit_node(
-                                        best_country_id.clone(),
-                                        Some(best_country_label.clone()),
-                                    );
-                                }),
-                                ..Default::default()
-                            }
-                            .into(),
-                        );
-                        city_items.push(MenuItem::Separator);
-
-                        for city in &country.cities {
-                            let best_city_id = city.best_node_id.clone();
-                            let label = format!("{}, {}", city.city, country.country);
-                            city_items.push(
-                                CheckmarkItem {
-                                    label: format!("{} ({} servers)", city.city, city.nodes.len()),
-                                    checked: city.active,
-                                    activate: Box::new(move |tray: &mut Self| {
-                                        tray.ctrl
-                                            .set_exit_node(best_city_id.clone(), Some(label.clone()));
-                                    }),
-                                    ..Default::default()
-                                }
-                                .into(),
-                            );
-                        }
-
-                        let country_label = if country.active {
-                            format!("{} {} ✓", country.flag, country.country)
-                        } else {
-                            format!("{} {}", country.flag, country.country)
-                        };
-                        country_menus.push(
-                            SubMenu {
-                                label: country_label,
-                                submenu: city_items,
-                                ..Default::default()
-                            }
-                            .into(),
-                        );
-                    }
-                }
-
-                exit_items.push(
-                    SubMenu {
-                        label: "Mullvad VPN".into(),
-                        submenu: country_menus,
-                        ..Default::default()
-                    }
-                    .into(),
-                );
+        exit_items.push(MenuItem::Separator);
+        exit_items.push(
+            StandardItem {
+                label: "All Exit Nodes…".into(),
+                activate: Box::new(|tray: &mut Self| {
+                    tray.ctrl.show_window(Some("exit_nodes"));
+                }),
+                ..Default::default()
             }
-        }
+            .into(),
+        );
 
         let exit_menu_label = match &self.state.active_exit_node {
             Some(e) => format!("Exit Nodes ({})", e.name),

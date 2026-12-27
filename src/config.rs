@@ -3,6 +3,13 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteExitNode {
+    pub id: String,
+    pub label: String,
+}
+
 /// Local GUI-only settings persisted in `~/.config/tailscale-gui/config.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +26,8 @@ pub struct AppConfig {
     pub last_exit_node_name: String,
     #[serde(default = "default_exit_mode")]
     pub exit_node_quick_mode: String, // "previous" or "recommended"
+    #[serde(default)]
+    pub favorite_exit_nodes: Vec<FavoriteExitNode>,
 }
 
 fn default_exit_mode() -> String {
@@ -43,6 +52,7 @@ impl Default for AppConfig {
             last_exit_node_id: String::new(),
             last_exit_node_name: String::new(),
             exit_node_quick_mode: default_exit_mode(),
+            favorite_exit_nodes: Vec::new(),
         }
     }
 }
@@ -149,6 +159,10 @@ mod tests {
             last_exit_node_id: "mv-de-fra-1".into(),
             last_exit_node_name: "Frankfurt, Germany".into(),
             exit_node_quick_mode: "previous".into(),
+            favorite_exit_nodes: vec![FavoriteExitNode {
+                id: "mv-de-fra-1".into(),
+                label: "🇩🇪 Frankfurt, Germany".into(),
+            }],
         };
         cfg.save_to(&file).unwrap();
         let loaded = AppConfig::load_from(&file);

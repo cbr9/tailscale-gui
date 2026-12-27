@@ -94,6 +94,55 @@ impl AppController {
         self.toast_info("Settings saved");
     }
 
+    pub fn is_favorite_exit_node(&self, id: &str) -> bool {
+        self.current_config()
+            .favorite_exit_nodes
+            .iter()
+            .any(|f| f.id == id)
+    }
+
+    pub fn toggle_favorite_exit_node(&self, id: String, label: String) {
+        let mut cfg = self.current_config();
+        let added = if let Some(pos) = cfg.favorite_exit_nodes.iter().position(|f| f.id == id) {
+            cfg.favorite_exit_nodes.remove(pos);
+            false
+        } else {
+            cfg.favorite_exit_nodes
+                .push(crate::config::FavoriteExitNode {
+                    id,
+                    label: label.clone(),
+                });
+            true
+        };
+
+        if let Err(err) = cfg.save() {
+            self.toast_error(format!("Failed to save favorites: {err}"));
+            return;
+        }
+        if let Ok(mut guard) = self.config.write() {
+            *guard = cfg;
+        }
+
+        // Immediately refresh UI & tray menu so the favorite appears/disappears in the tray
+        let state = self.current_state();
+        let _ = self
+            .ui_tx
+            .try_send(UiEvent::StateUpdated(Box::new(state.clone())));
+        if let Ok(guard) = self.tray_handle.lock() {
+            if let Some(handle) = guard.as_ref() {
+                handle.update(move |tray| {
+                    tray.update_state(state);
+                });
+            }
+        }
+
+        if added {
+            self.toast_info(format!("Pinned {label} to tray favorites"));
+        } else {
+            self.toast_info(format!("Removed {label} from tray favorites"));
+        }
+    }
+
     pub fn show_window(&self, page: Option<&str>) {
         let _ = self
             .ui_tx
